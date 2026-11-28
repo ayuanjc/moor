@@ -213,7 +213,8 @@ class App:
                 self.api.select(str(prof.get("bind_group") or ""), node)
             except ApiError:
                 pass
-        return True, self.apply("系泊")
+        ok2, note2 = self.apply("系泊")
+        return True, ("" if ok2 else note2)
 
     def _node_of(self, ip: str) -> str:
         cur = ""
@@ -232,7 +233,8 @@ class App:
             return False, "没有这个档案"
         aiaccounts.unlock(prof, why or "用户解锁")
         aiaccounts.save(self.sticky.db)
-        return True, self.apply("解锁")
+        ok2, note2 = self.apply("解锁")
+        return True, ("" if ok2 else note2)
 
     # ── 出口画像 ───────────────────────────────────────
     def build_exitmap(self) -> tuple:

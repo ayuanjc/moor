@@ -70,7 +70,7 @@ def _make_handler(app):
         def _ok(self, note: str = "") -> None:
             out = {"ok": True, "state": app.state_view()}
             if note:
-                out["warning"] = note
+                out["warning"] = str(note)
             self._json(out)
 
         def _fail(self, why: str, code: int = 200) -> None:
@@ -95,7 +95,7 @@ def _make_handler(app):
                 return
             if path == "/api/consist":
                 pid = (parse_qs(parsed.query).get("id") or [""])[0]
-                self._json({"ok": True, "consist": app.consist(pid)})
+                self._json({"ok": True, "consist": app.consist(pid), "state": app.state_view()})
                 return
             name = _STATIC.get(path)
             if name is None:
@@ -149,7 +149,10 @@ def _make_handler(app):
                 ok, note = app.import_sub(str(body.get("url") or ""), str(body.get("ua") or ""))
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/kernel":
-                action = str(body.get("action") or "start")
+                # 前端发 {"on": bool}，脚本发 {"action": "start"|"stop"}，两种都认
+                action = str(body.get("action") or "")
+                if not action:
+                    action = "stop" if _flag(body.get("on", True)) is False else "start"
                 ok, note = app.kernel_stop() if action == "stop" else app.kernel_start()
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/node":

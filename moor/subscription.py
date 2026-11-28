@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 
 import requests
 import yaml
@@ -124,19 +125,46 @@ def parse(text: str) -> dict:
     return cfg
 
 
+# 国旗表情是两段区域指示符拼出来的，另有英格兰/苏格兰那套 tag 序列，
+# 再叠上变体选择符与零宽连接符。机场习惯把它们挂在每个节点名前面。
+_FLAG_RE = re.compile(
+    "[\U0001F1E6-\U0001F1FF"
+    "\U0001F3F4\U000E0020-\U000E007F"
+    "\uFE0F\u200D]"
+)
+
+
+def strip_decoration(name) -> str:
+    """去掉节点名里的国旗与不可见连接符，压掉多余空白。
+
+    国旗不携带信息（地区另有字段），却会在控制台、日志、配置文件里反复触发
+    编码问题，界面里也不该出现。名字只用于显示与选择，改它不影响协议。
+    """
+    out = _FLAG_RE.sub("", str(name or ""))
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    out = re.sub(r"^[\s|·-]+", "", out)
+    return re.sub(r"[\s|·-]+$", "", out)
+
+
 def normalize(cfg: dict) -> dict:
     """筛掉占位节点与字段不全的条目，返回可直接写配置的形态。"""
     raw = [p for p in cfg.get("proxies") or [] if isinstance(p, dict)]
     if not raw and cfg.get("proxy-providers"):
         raise SubscriptionError("这个订阅用的是 proxy-providers，Moor 暂不支持，换一条订阅")
     proxies = []
+    seen: dict[str, int] = {}
     for item in raw:
-        name = str(item.get("name") or "")
+        name = strip_decoration(item.get("name"))
         if not name or is_info_node(name):
             continue
         if not item.get("type") or not item.get("server") or not item.get("port"):
             continue
-        proxies.append(item)
+        n = seen.get(name, 0) + 1
+        seen[name] = n
+        if n > 1:
+            # 剥掉装饰后可能撞名，内核遇到重名会拒绝整份配置
+            name = name + " #" + str(n)
+        proxies.append(dict(item, name=name))
     if not proxies:
         raise SubscriptionError("订阅里没有可用节点（机场可能限流、设备数超限或套餐到期）")
     return {"proxies": proxies}
@@ -200,7 +228,7 @@ def import_url(url: str, ua: str = "clash.meta", timeout: int = 25) -> dict:
 
 
 __all__ = [
-    "SubscriptionError", "is_info_node", "parse", "normalize",
+    "SubscriptionError", "is_info_node", "parse", "normalize", "strip_decoration",
     "fetch", "fetch_and_parse", "load_cache", "save_cache", "import_url",
     "UA_CANDIDATES",
 ]
