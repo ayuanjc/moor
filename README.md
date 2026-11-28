@@ -115,8 +115,8 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-**下载**：[Releases](https://github.com/ayuanjc/moor/releases) 里取 `Moor-0.3.1-win64.zip`（Windows）
-或 `Moor-0.3.1-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.3.2) 里取 `Moor-0.3.2-win64.zip`（Windows）
+或 `Moor-0.3.2-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
 
 > 0.3.2 还没打包成安装包（Releases 里最新的二进制仍是 0.3.1）；0.3.2 的改动要按下面「从源码跑」的方式
@@ -249,6 +249,8 @@ python tools/preview.py          # http://127.0.0.1:5173/
 
 ---
 
+出问题的排查顺序、哪些能自己修、哪些越修越可疑，见 [docs/排障指南.md](docs/排障指南.md)。
+
 ## 8. 路线图
 
 | 版本 | 内容 | 状态 |
@@ -270,14 +272,14 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | v0.3.1 | 原生窗口：`moor/desktop.py`（pywebview + WebView2/WKWebView，单实例聚焦，缺依赖回退浏览器）+ `POST /api/focus` | ✅ 已发布 |
 | v0.3.1 | 自绘托盘菜单：`moor/menu.py`（owner-draw GDI，标题行带状态副标题、线条图标、圆角高亮、跟系统明暗；异常回退系统菜单） | ✅ 已发布 |
 | v0.3.1 | 品牌图标：`tools/make_icon.py`（纯 Python SDF 画标 + PNG-in-ICO，无 Pillow）→ 窗口图标 / exe 图标 / macOS .icns | ✅ 已发布 |
-| v0.3.2 | 进度条：`app.progress_of` + `ui/app.js` 的 `progressBox`（百分比 / 已用 / 剩余估算，没有样本就不估） | 🚧 已实现（未打包） |
-| v0.3.2 | 防呆：无订阅跳设置、内核没起先起再测、重复点击只提示、没有画像不测纯净度、分锁同 IP 拒绝、换订阅先确认；失败原因留在界面 | 🚧 已实现（未打包） |
-| v0.3.2 | 详情页：地区写「ISO 编号 · 名字」、锁定地址带落点（城市 / 组织 AS 号 / Cloudflare 入口点）、纯净度可只测一个出口（`POST /api/purity {ip}`）、详情页也能切简单/专业 | 🚧 已实现（未打包） |
-| v0.3.2 | 出口列表「竖表头」修掉：`th` 不换行 + `table-layout:fixed` + `colgroup` + 卡片内横向滚动 | 🚧 已实现（未打包） |
-| v0.3.2 | 图标统一：`moor/brand.py` 一处读 `assets/`，托盘、任务栏（`WM_SETICON`）、窗口共用同一份 | 🚧 已实现（未打包） |
-| v0.3.2 | 两档视图重做：简单档卡片带「下一步」（一句话 + 一个按钮），专业档 10 列表格 + 汇总表尾；详情页与出口页随档变密度（`isPro()` 一个开关，没有第二套模板） | 🚧 已实现（未打包） |
-| v0.3.2 | 检查更新与自更新：`moor/update.py`（版本比较 / 按平台挑资产 / 流式下载 / `moor-update.bat` 等旧进程退出再替换）+ `POST /api/update` | 🚧 已实现（未打包） |
-| v0.3.2 | 自检独立成页：左栏「自检」→ `viewCheck()`（九项明细 + 「谁管什么」边界），设置页不再背这一坨 | 🚧 已实现（未打包） |
+| v0.3.2 | 进度条：`app.progress_of` + `ui/app.js` 的 `progressBox`（百分比 / 已用 / 剩余估算，没有样本就不估） | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 防呆：无订阅跳设置、内核没起先起再测、重复点击只提示、没有画像不测纯净度、分锁同 IP 拒绝、换订阅先确认；失败原因留在界面 | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 详情页：地区写「ISO 编号 · 名字」、锁定地址带落点（城市 / 组织 AS 号 / Cloudflare 入口点）、纯净度可只测一个出口（`POST /api/purity {ip}`）、详情页也能切简单/专业 | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 出口列表「竖表头」修掉：`th` 不换行 + `table-layout:fixed` + `colgroup` + 卡片内横向滚动 | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 图标统一：`moor/brand.py` 一处读 `assets/`，托盘、任务栏（`WM_SETICON`）、窗口共用同一份 | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 两档视图重做：简单档卡片带「下一步」（一句话 + 一个按钮），专业档 10 列表格 + 汇总表尾；详情页与出口页随档变密度（`isPro()` 一个开关，没有第二套模板） | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 检查更新与自更新：`moor/update.py`（版本比较 / 按平台挑资产 / 流式下载 / `moor-update.bat` 等旧进程退出再替换）+ `POST /api/update` | ✅ 已发布（v0.3.2） |
+| v0.3.2 | 自检独立成页：左栏「自检」→ `viewCheck()`（九项明细 + 「谁管什么」边界），设置页不再背这一坨 | ✅ 已发布（v0.3.2） |
 | v0.4 | 漂移历史与曲线（托盘、开机自启、暗色、i18n、跨平台已在 v0.3.0 落地） | 计划中 |
 | v0.4 | 多平台打包（Windows / macOS）与自动更新 | 计划中 |
 
