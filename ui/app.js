@@ -40,7 +40,7 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.3.2',
+  sticky: true, view: 'simple', version: '0.3.3',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
@@ -73,7 +73,7 @@ const MOCK = {
   ],
   settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
   autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
-  update: { current: '0.3.2', latest: '0.3.2', available: false, page: '', asset: '',
+  update: { current: '0.3.3', latest: '0.3.3', available: false, page: '', asset: '',
     asset_size: 0, checked_at: 0, checking: false, can_apply: true, auto: true, error: '', note: '' },
 };
 
@@ -430,7 +430,8 @@ function row(k, v, sub) {
          (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span><span class="v">' + v + '</span></div>';
 }
 function seg() {
-  return '<div class="seg" role="tablist">' +
+  // 「简单/专业」各自在解释自己；把这句说明放悬停，不占标题行
+  return '<div class="seg" role="tablist" title="' + esc(viewNote()) + '">' +
     [['simple', '简单'], ['pro', '专业']].map(([v, t]) =>
       '<button role="tab" data-act="view" data-v="' + v + '" aria-selected="' + (view === v) + '">' + t + '</button>'
     ).join('') + '</div>';
@@ -451,12 +452,15 @@ function nextStep(p) {
   const k = (S && S.kernel) || {};
   const gate = (p && p.pool_gate) || {};
   if (!sub.nodes) return { t: '还没有节点 —— 先导入一条订阅', act: 'import', label: '导入订阅' };
-  if (!em.exists) return { t: '还没测过出口 —— 测一遍才知道谁跟谁同一个 IP', act: 'build', label: '开始测绘' };
+  if (!em.exists) return { t: '还没测过出口 —— 测一遍才知道谁跟谁同一个 IP', act: 'build', label: '测一遍所有节点' };
   if (!k.running) return { t: '内核没在跑 —— 不启动它就只是看记录', act: 'kernel', label: '启动内核' };
-  if (!p.locked_ip) return { t: '还没系泊 —— 挑一个出口锁住，之后换节点不换 IP', act: 'lock', label: '锁定出口' };
+  if (!p.locked_ip) return { t: '还没锁定 —— 挑一个出口锁住，之后换节点不换 IP', act: 'lock', label: '锁定 IP' };
   if (gate.emptied) return { t: '门槛把这个池的节点全挡了 —— 这一轮按全放行处理', act: 'purity', label: '重测纯净度' };
   if (p.pool <= 1) return { t: '这个出口没有同 IP 的备选节点 —— 掉线就等于换 IP', act: 'open', label: '看详情' };
   if (p.drift_30d > 0) return { t: '30 天里漂过 ' + p.drift_30d + ' 次 —— 点开看是哪几次', act: 'open', label: '看记录' };
+  // 锁好、池子够、没漂移 —— 剩下的唯一问题是：到底有没有流量走过来。
+  // 这一步以前没人教，新手会以为「一切正常」就等于在用。
+  if (!p.in_use) return { t: '出口锁好了，但端口上还没有流量 —— 用下面「怎么用」把它接上', act: 'open', label: '看详情' };
   return { t: '一切正常 —— 同一出口里还有 ' + Math.max(0, (p.pool || 1) - 1) + ' 个节点可以换', act: 'open', label: '看详情' };
 }
 /* 详情页顶上的「下一步」：一句话 + 一个真能点的按钮。 */
@@ -603,7 +607,8 @@ function emptyState() {
       '<div class="steps">' +
         '<div class="step"><div class="n">01</div><b>导入订阅</b><span>粘一条订阅链接，Clash / base64 / 分享链接都认。</span></div>' +
         '<div class="step"><div class="n">02</div><b>测绘出口</b><span>逐个节点探一次出口 IP，把共用一台落地机的节点归成一池。</span></div>' +
-        '<div class="step"><div class="n">03</div><b>系泊账号</b><span>给账号锁定一个出口，之后换节点只在池内换，IP 不变。</span></div>' +
+        '<div class="step"><div class="n">03</div><b>锁定 IP</b><span>给账号锁定一个出口，之后换节点只在池内换，IP 不变。</span></div>' +
+        '<div class="step"><div class="n">04</div><b>接入</b><span>一键开一个专用浏览器窗口，或生成启动脚本给 Claude Code 用。</span></div>' +
       '</div>' +
       '<div class="acts" style="justify-content:center">' +
         '<button class="btn" data-act="import">导入订阅</button></div>' +
@@ -615,7 +620,7 @@ function emptyState() {
       '<div class="empty"><h2>还没测绘出口</h2>' +
       '<p>测绘会逐个节点发一次请求，问服务器「我看到的 IP 是多少」。同一台落地机上的节点会归成一池 —— 池内换节点，IP 不变。</p>' +
       '<div class="acts" style="justify-content:center">' +
-        '<button class="btn" data-act="build">开始测绘</button>' +
+        '<button class="btn" data-act="build">测一遍所有节点</button>' +
         '<button class="btn ghost" data-act="import">换一条订阅</button></div>' +
       '</div></div>';
   }
@@ -677,9 +682,9 @@ function viewAccounts() {
     : ps.length + ' 个账号，' + (loose ? loose + ' 个还没系泊' : '全部已系泊');
   return '<div class="page">' +
     '<div class="head"><div><h1>账号</h1><p class="say">' + say + '</p></div>' +
-    '<div class="aside"><span class="modeNote">' + esc(viewNote()) + '</span>' + seg() + '</div></div>' +
+    '<div class="aside">' + seg() + '</div></div>' +
     overview() +
-    (isPro() ? proTable(ps) : '<div class="cards">' + ps.map(card) + addCard() + '</div>') +
+    (isPro() ? proTable(ps) : '<div class="cards">' + ps.map(card).join('') + addCard() + '</div>') +
     '<div class="acts">' +
     (isPro() ? '<button class="btn" data-act="new">新建账号</button>' : '') +
     '<button class="btn ghost" data-act="build">重建出口画像</button></div>' +
@@ -752,7 +757,7 @@ function viewDetail(id) {
     '<div class="head"><div><h1>' + esc(p.name || p.id) + '</h1>' +
       '<p class="say">' + esc(svc.label) + (st.text ? ' · ' + esc(st.text) : '') + '</p></div>' +
       // 详情页也给一份视图切换：人在这里看完细节，想换回列表的样子不用先退出去
-      '<div class="aside"><span class="modeNote">' + esc(viewNote()) + '</span>' + seg() + '</div>' +
+      '<div class="aside">' + seg() + '</div>' +
     '</div>' +
     '<div class="stat">' +
       '<div><b>' + (p.locked_ip ? esc(p.locked_ip) : '—') + '</b><span>系泊出口</span></div>' +
@@ -803,7 +808,28 @@ function viewDetail(id) {
     group('入口', [
       row('本地端口', '<span class="portRow">' + esc(p.port || '—') +
         (p.locked_ip ? ' <button class="copyPill" data-act="copy" data-t="' + esc(p.port) + '">复制</button>' : '') + '</span>',
-        '把工具的 HTTPS_PROXY 指向它，流量就走这个出口'),
+        '浏览器或工具连上这个口，流量才真的走这个出口'),
+    ].join('')) +
+    /* 锁好 IP 只是配好了；流量没过来就等于没用上。
+       这一组回答「然后呢」：一句实话（到底有没有流量）+ 三个能直接点的入口。 */
+    group('怎么用', [
+      row('端口上的流量', p.in_use
+        ? '<span><i class="dot ok"></i>刚才有 ' + p.in_use + ' 条连接</span>'
+        : '<span class="dim">还没检测到流量 —— 用下面任一方式接上</span>',
+        '这条是「真的在用」的证据；锁好出口只说明配置就绪'),
+      row('浏览器', p.locked_ip
+        ? '<span class="rowEnd"><button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="browser" data-id="' + esc(p.id) + '">打开专用窗口</button>' +
+          '<span class="dim">独立配置目录，不碰你日常那个浏览器</span></span>'
+        : '<span class="dim">先锁定 IP</span>',
+        'Chrome / Edge 会带着这个端口和一个独立用户目录打开'),
+      row('Claude Code', p.locked_ip
+        ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="claude" data-id="' + esc(p.id) + '">生成启动脚本</button>'
+        : '<span class="dim">先锁定 IP</span>',
+        '脚本里写好了 HTTPS_PROXY 与时区，先跑它再启动 claude'),
+      row('Codex', p.locked_ip
+        ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="codex" data-id="' + esc(p.id) + '">生成启动脚本</button>'
+        : '<span class="dim">先锁定 IP</span>',
+        '同上，脚本按这个账号的出口时区写好'),
     ].join('')) +
     group('可用性', row(svc.label, st.text
       ? '<span><i class="dot ' + st.cls + '"></i>' + esc(st.text) + '</span>'
@@ -812,7 +838,7 @@ function viewDetail(id) {
     '<div class="acts">' +
       (p.locked_ip
         ? '<button class="btn ghost" data-act="unlock" data-id="' + esc(p.id) + '">解锁</button>'
-        : '<button class="btn" data-act="lock" data-id="' + esc(p.id) + '">锁定当前出口</button>') +
+        : '<button class="btn" data-act="lock" data-id="' + esc(p.id) + '">锁定 IP</button>') +
       '<button class="btn ghost" data-act="build">重建出口画像</button>' +
       '<button class="btn danger" data-act="del" data-id="' + esc(p.id) + '" style="margin-left:auto">删除</button>' +
     '</div>' +
@@ -1050,12 +1076,36 @@ function sheetHtml() {
     const fb = (sheet.fallbacks !== undefined ? sheet.fallbacks
       : ((S && S.sub && S.sub.fallbacks) || []).join('\n'));
     return '<h3>导入订阅</h3><p>粘机场给你的订阅链接。Moor 只在本机保存它，不会上传。</p>' +
+      '<p class="hint" style="margin:2px 2px 9px">链接在哪：Clash Verge / v2rayN 里「订阅」→ 右键这一条 → 复制链接。粘单个节点（ss:// vmess:// 之类）多半认不出。</p>' +
       '<input class="field" id="subUrl" placeholder="https://…" value="' + esc(sheet.text || (S && S.sub && S.sub.url) || '') + '">' +
       '<p class="hint" style="margin:14px 2px 7px">备用订阅（可选）—— 主链接拉不动时依次顶上，每行一条</p>' +
       '<textarea class="field" id="subFallbacks" rows="3" placeholder="https://…">' + esc(fb) + '</textarea>' +
       '<div class="acts" style="margin-top:18px"><button class="btn" data-act="do-import">' +
       (busy ? '<span class="spin"></span>' : '导入') + '</button>' +
       '<button class="btn ghost" data-act="close-sheet">取消</button></div>';
+  }
+  if (sheet.kind === 'lockpick') {
+    const floor = ((S && S.settings) || {}).purity_floor || 60;
+    const best = idealExit();
+    const sc = (g) => { const v = (g.purity || {}).score; return v == null ? null : v; };
+    const pools = ((S && S.pools) || []).slice(0, 40);
+    return '<h3>锁定到哪个出口</h3>' +
+      '<p>锁住之后换节点也走同一个 IP。别挑只有单个节点的出口 —— 掉线就等于换 IP。</p>' +
+      '<div class="lockList">' + pools.map((g) => {
+        const s = sc(g);
+        return '<button class="lockItem" data-act="lock-pick" data-ip="' + esc(g.ip) + '">' +
+          '<b class="mono">' + esc(g.ip) + (isV6(g.ip) ? ' <span class="v6tag">v6</span>' : '') + '</b>' +
+          '<span class="dim">' + esc(locText(g.loc) || '未知地区') + '</span>' +
+          '<span class="dim">' + (g.count || 1) + ' 个节点</span>' +
+          '<span class="' + (s == null ? 'dim' : (s < floor ? 'hot' : 'ok')) + '">' +
+            (s == null ? '未测纯净度' : s + ' 分') + '</span>' +
+          (best && best === g.ip ? '<span class="tagRec">推荐</span>' : '') +
+        '</button>';
+      }).join('') + '</div>' +
+      '<div class="acts" style="margin-top:16px">' +
+        '<button class="btn ghost" data-act="lock-hero">就锁当前出口 ' + esc((S.exit || {}).ip || '') + '</button>' +
+        '<button class="btn ghost" data-act="close-sheet">取消</button>' +
+      '</div>';
   }
   if (sheet.kind === 'confirm') {
     return '<h3>' + esc(sheet.title) + '</h3><p>' + esc(sheet.text) + '</p>' +
@@ -1130,10 +1180,41 @@ function render() {
 function go(r) { route = r; if (r !== 'detail') active = ''; render(); }
 function findProfile(id) { return ((S && S.profiles) || []).find((p) => p.id === id); }
 
+/* 锁 IP 是新手最容易「锁错」的一步：以前只能锁「此刻恰好选中的那个节点」，
+   没人知道它是哪个国家。现在先列出画像里的出口，标上地区、纯净度和备用节点数。 */
 function doLock(id) {
   const p = findProfile(id); if (!p) return;
-  if (!(S.exit && S.exit.ip)) { toast('还不知道当前出口 —— 先测一次出口画像'); return; }
-  act(() => post('/api/lock', { id }), '已系泊到 ' + S.exit.ip);
+  const pools = (S && S.pools) || [];
+  if (!(S.exit && S.exit.ip)) { toast('还不知道当前出口 —— 先测一遍出口画像'); return; }
+  if (!pools.length) { act(() => post('/api/lock', { id }), '已锁定到 ' + S.exit.ip); return; }
+  openSheet({ kind: 'lockpick', id });
+}
+function idealExit() {
+  // 推荐不是「分数最高」而是「分数够、还有备份」：单节点出口掉线就等于换 IP
+  const floor = ((S && S.settings) || {}).purity_floor || 60;
+  const sc = (g) => { const v = (g.purity || {}).score; return v == null ? -1 : v; };
+  const ok = ((S && S.pools) || []).filter((g) => (g.count || 0) >= 2);
+  const good = ok.filter((g) => sc(g) >= floor);
+  const list = (good.length ? good : ok).slice().sort((a, b) => sc(b) - sc(a));
+  return list[0] ? list[0].ip : '';
+}
+function doLockPick(ip) {
+  const id = sheet && sheet.id; if (!id || !ip) return;
+  closeSheet();
+  act(() => post('/api/lock', { id, ip }), '已锁定到 ' + ip);
+}
+function doLockHero() {
+  const id = sheet && sheet.id; if (!id) return;
+  const ip = (S.exit && S.exit.ip) || '';
+  closeSheet();
+  act(() => post('/api/lock', { id, ip }), '已锁定到 ' + ip);
+}
+/* 接入：浏览器会带着这个端口和独立配置目录打开；命令行工具只生成脚本。 */
+function doUse(kind) {
+  const id = active;
+  if (!id) { toast('先打开一个账号'); return; }
+  const words = { browser: '正在打开专用窗口…', claude: '脚本已生成…', codex: '脚本已生成…' };
+  act(() => post('/api/access', { id, kind }), words[kind] || '好了');
 }
 function doUnlock(id) {
   const p = findProfile(id); if (!p) return;
@@ -1282,6 +1363,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'purity-one') doPurityOne(el.getAttribute('data-ip') || '');
   else if (a === 'update-check' || a === 'update-apply') doUpdate(a === 'update-apply' ? 'apply' : 'check');
   else if (a === 'update-open') doUpdateOpen();
+  else if (a === 'lock-pick') doLockPick(el.getAttribute('data-ip') || '');
+  else if (a === 'lock-hero') doLockHero();
+  else if (a === 'use')     doUse(el.getAttribute('data-kind') || 'browser');
   else if (a === 'quit')    doQuit();
   else if (a === 'leak')    doLeak();
   else if (a === 'fix')    doFix(id || active, el.getAttribute('data-a'));

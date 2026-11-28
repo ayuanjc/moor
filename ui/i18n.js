@@ -131,6 +131,42 @@
     "服务端认的是 IP，不是节点名": "servers key on the IP, not the node name",
     "出口纯净度": "Exit purity",
     "测一下": "Test this",
+  "锁定 IP": "Lock IP",
+  "锁定到哪个出口": "Lock to which exit",
+  "锁住之后换节点也走同一个 IP。别挑只有单个节点的出口 —— 掉线就等于换 IP。":
+    "After locking, switching nodes keeps the same IP. Avoid single-node exits — a dropout means a new IP.",
+  "未知地区": "Unknown region",
+  "未测纯净度": "Purity untested",
+  "推荐": "Suggested",
+  "就锁当前出口": "Use the current exit",
+  "链接在哪：Clash Verge / v2rayN 里「订阅」→ 右键这一条 → 复制链接。粘单个节点（ss:// vmess:// 之类）多半认不出。":
+    "Where to find it: in Clash Verge / v2rayN, open Subscriptions → right-click the entry → Copy link. Pasting a single node (ss://, vmess://) usually won't parse.",
+  "测一遍所有节点": "Test every node",
+  "接入": "Connect it",
+  "一键开一个专用浏览器窗口，或生成启动脚本给 Claude Code 用。":
+    "Open a dedicated browser window in one click, or generate a launcher for Claude Code.",
+  "怎么用": "How to use",
+  "浏览器": "Browser",
+  "出口锁好了，但端口上还没有流量 —— 用下面「怎么用」把它接上":
+    "The exit is locked but no traffic has arrived — connect it with “How to use” below",
+  "端口上的流量": "Traffic on the port",
+  "还没检测到流量 —— 用下面任一方式接上": "No traffic yet — connect with one of the options below",
+  "这条是「真的在用」的证据；锁好出口只说明配置就绪":
+    "This is the proof it is actually in use; a locked exit only means the config is ready",
+  "浏览器或工具连上这个口，流量才真的走这个出口":
+    "Traffic only takes this exit once a browser or tool connects to the port",
+  "打开专用窗口": "Open dedicated window",
+  "独立配置目录，不碰你日常那个浏览器": "Its own profile — your everyday browser is untouched",
+  "Chrome / Edge 会带着这个端口和一个独立用户目录打开":
+    "Chrome / Edge opens with this port and a separate user-data dir",
+  "生成启动脚本": "Generate launcher",
+  "脚本里写好了 HTTPS_PROXY 与时区，先跑它再启动 claude":
+    "The script sets HTTPS_PROXY and the timezone; run it first, then start claude",
+  "同上，脚本按这个账号的出口时区写好": "Same, with the timezone of this account's exit",
+  "先锁定 IP": "Lock an IP first",
+  "正在打开专用窗口…": "Opening the dedicated window…",
+  "脚本已生成…": "Launcher generated…",
+
     "判定依据": "Why this score",
     "还没有评分数据": "No purity data yet",
     "详细地址还没查到 —— 点下面「测一下」": "No address detail yet — press Test this",
@@ -297,6 +333,10 @@
     [new RegExp("^剩余约 (\\d+) 小时 (\\d+) 分$"), "~$1h $2m left"],
     [new RegExp("^剩余约 (\\d+) 分$"), "~$1m left"],
     [new RegExp("^上次测绘没成功：(.+)$"), "Last build failed: $1"],
+    [new RegExp("^刚才有 (\\d+) 条连接$"), "$1 connection(s) just now"],
+    [new RegExp("^(\\d+) 个服务走了别的出口 —— 在「专业」里改$"), "$1 service(s) use another exit — change it in Pro"],
+    [new RegExp("^就锁当前出口 (.+)$"), "Use current exit $1"],
+    [new RegExp("^(\\d+) 个节点$"), "$1 nodes"],
     [new RegExp("^30 天里漂过 (\\d+) 次 —— 点开看是哪几次$"), "$1 drift(s) in 30 days — open to see when"],
     [new RegExp("^一切正常 —— 同一出口里还有 (\\d+) 个节点可以换$"), "All good — $1 more node(s) in this exit"],
     [new RegExp("^(\\d+) 个账号，(\\d+) 个还没系泊$"), "$1 accounts, $2 not moored yet"],

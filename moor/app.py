@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Any
 
-from . import (ai_exitmap, aiaccounts, aiconsist, autostart, configgen, logger, paths,
+from . import (ai_exitmap, aiaccounts, aiconsist, autostart, configgen, launch, logger, paths,
                purity, sticky as sticky_mod, subscription, update)
 from .api import ApiError, MihomoAPI
 from .kernel import Kernel
@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -729,6 +729,71 @@ class App:
             threading.Timer(0.8, self.request_quit).start()
         return ok, note
 
+    # ——— 接入：把账号端口接到浏览器 / 命令行工具上 ———
+
+    def port_usage(self) -> dict[int, int]:
+        """每个本地端口上现在有几条连接（内核 /connections 的 inboundPort）。
+
+        这个数字是「到底用没用上」的唯一硬证据：锁好出口只说明配置就绪，
+        端口上没有连接就说明浏览器/工具其实还在直连。
+        """
+        try:
+            data = self.api.connections()
+        except Exception as e:  # noqa: BLE001 - 内核没起就是「不知道」
+            log.debug("读连接失败：%s", e)
+            return {}
+        out: dict[int, int] = {}
+        for item in (data.get("connections") or []):
+            if not isinstance(item, dict):
+                continue
+            meta = item.get("metadata") or {}
+            try:
+                port = int(meta.get("inboundPort") or 0)
+            except (TypeError, ValueError):
+                port = 0
+            if port:
+                out[port] = out.get(port, 0) + 1
+        return out
+
+    def access_info(self) -> dict:
+        kind, exe = launch.find_browser()
+        return {"browser": kind, "browser_path": exe, "launchers": str(launch.LAUNCH_DIR)}
+
+    def access(self, pid: str, kind: str = "browser") -> tuple:
+        """给这个账号生成接入脚本；kind=browser 时顺便把浏览器拉起来。"""
+        prof = None
+        for item in self.sticky.profiles():
+            if str(item.get("id")) == str(pid):
+                prof = item
+                break
+        if prof is None:
+            return False, "找不到这个账号"
+        if not str(prof.get("locked_ip") or ""):
+            # 没有出口就没有路由规则，端口上不知道该往哪走 —— 接上了也是错的
+            return False, "这个账号还没锁定 IP —— 先锁一个出口，接入才有意义"
+        port = configgen.profile_ports(self.sticky.profiles(), self.settings).get(str(pid), 0)
+        if not port:
+            return False, "这个账号还没有本地端口 —— 先锁一个出口"
+        name = str(prof.get("name") or prof.get("id") or "account")
+        kind = str(kind or "browser").strip().lower()
+        if kind == "browser":
+            bkind, exe = launch.find_browser()
+            if not exe:
+                return False, "没找到 Chrome / Edge —— 装一个 Chromium 系浏览器，或设 MOOR_BROWSER_PATH 指过去"
+            profile_dir = launch.browser_profile_dir(name)
+            script = launch.browser_script(bkind, exe, port, profile_dir)
+            launched = launch.open_now(exe, launch.browser_args(port, profile_dir))
+            if launched:
+                return True, f"已用 {bkind} 打开这个账号的专用窗口（端口 {port}，配置目录独立）"
+            return True, f"快捷方式已生成：{script}（双击也能开）"
+        if kind in ("claude", "codex"):
+            cc = ai_exitmap.loc_of(self.sticky.exitmap(), str(prof.get("locked_ip") or ""))
+            ok, res = launch.tool_script(kind, cc, port, name)
+            if not ok:
+                return False, res
+            return True, f"{kind} 启动脚本：{res}"
+        return False, "kind 只能是 browser / claude / codex"
+
     def state_view(self) -> dict:
         now = time.time()
         cached_at, cached = self._memo
@@ -778,6 +843,8 @@ class App:
         base = self.settings.port_base
         # 和 configgen._assign_ports 同一份计算：界面上显示的端口就是 listener 的端口
         ports = configgen.profile_ports(self.sticky.profiles(), self.settings)
+        # 端口上有没有连接：界面据此区分「锁好了但还没用上」和「真的在用」
+        usage = self.port_usage()
         profiles = []
         for prof in self.sticky.profiles():
             ip = str(prof.get("locked_ip") or "")
@@ -819,6 +886,7 @@ class App:
                 "bind_node": str(prof.get("bind_node") or ""),
                 "group": str(prof.get("bind_group") or aiaccounts.bind_group(str(prof.get("id")))),
                 "port": ports.get(str(prof.get("id") or ""), 0),
+                "in_use": usage.get(ports.get(str(prof.get("id") or ""), 0), 0),
                 "drift_30d": aiaccounts.drift_count(prof),
                 "probe": dict(prof.get("last_probe") or {}),
                 "consist": consist,
@@ -889,6 +957,7 @@ class App:
             "profiles": profiles,
             "next_probe_s": int(self.sticky.next_check_in()),
             "update": self.update_state(),
+            "access": self.access_info(),
             "notes": list(self._notes),
             "settings": {
                 "mixed_port": self.settings.mixed_port,
