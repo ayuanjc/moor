@@ -14,8 +14,10 @@
 Windows 包校验：
 
 ```
-sha256: 见同名 .sha256 文件
+fd2401b6a8d8bc069afb36c7c557b839b5e07afdd9f45cfddac85fffdd219157  Moor-0.3.3-win64.zip
 ```
+
+macOS 包由 GitHub Actions 的 macos runner 构建，资产名 `Moor-0.3.3-macos-arm64.zip`，校验值见同名 `.sha256`。
 
 ## 这一版新增
 
