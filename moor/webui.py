@@ -255,6 +255,16 @@ def _make_handler(app):
             if path == "/api/theme":
                 ok, note = app.set_theme(str(body.get("theme") or ""))
                 return self._ok(note) if ok else self._fail(note)
+            if path == "/api/update":
+                # action=check 只问一句 GitHub；action=apply 下载并安排替换
+                what = str(body.get("action") or "check").strip()
+                if what == "apply":
+                    ok, note = app.apply_update()
+                elif what == "check":
+                    ok, note = app.check_update(force=_flag(body.get("force", False)))
+                else:
+                    return self._fail("action 只能是 check / apply")
+                return self._ok(note) if ok else self._fail(note)
             if path == "/api/lang":
                 ok, note = app.set_lang(str(body.get("lang") or ""))
                 return self._ok(note) if ok else self._fail(note)

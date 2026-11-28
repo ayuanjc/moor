@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from . import (ai_exitmap, aiaccounts, aiconsist, autostart, configgen, logger, paths,
-               purity, sticky as sticky_mod, subscription)
+               purity, sticky as sticky_mod, subscription, update)
 from .api import ApiError, MihomoAPI
 from .kernel import Kernel
 from .settings import Settings
@@ -91,6 +91,10 @@ class App:
         self._build_started = 0.0
         self._build_error = ""
         self._build_error_at = 0
+        # 更新：_update 是最近一次检查的结果，_update_running 防止连点
+        self._update: dict = {}
+        self._update_running = False
+        self._update_note = ""
         self.started_at = int(time.time())
         self._ensure_ports()
 
@@ -166,6 +170,12 @@ class App:
             log.warning("开机自启对账失败：%s", why)
         self._thread = threading.Thread(target=self._loop, name="moor-main", daemon=True)
         self._thread.start()
+        # 更新检查是「顺手看一眼」：一天最多一次，失败只写日志，不打扰人
+        if bool(self.settings.get("update_check", True)):
+            try:
+                self.check_update()
+            except Exception as e:  # noqa: BLE001
+                log.info("启动时检查更新没做成：%s", e)
         log.info("Moor %s 启动，数据目录 %s", VERSION, paths.DATA)
 
     def stop(self) -> None:
@@ -634,6 +644,91 @@ class App:
         return True, ("开机后自动启动，静默不弹界面" if want else "已取消开机自启")
 
     # ── 状态文档 ───────────────────────────────────────
+    # ── 更新 ────────────────────────────────────────────────
+    def update_state(self) -> dict:
+        """state 里 update 那块：界面只读这一份，不自己拼。"""
+        cur = dict(self._update or {})
+        asset = cur.get("asset") or {}
+        return {
+            "current": VERSION,
+            "latest": str(cur.get("latest") or self.settings.get("update_latest") or ""),
+            "available": bool(cur.get("available")),
+            "page": str(cur.get("page") or update.PAGE),
+            "asset": str(asset.get("name") or ""),
+            "asset_size": int(asset.get("size") or 0),
+            "checked_at": int(cur.get("checked_at") or self.settings.get("update_checked_at") or 0),
+            "checking": bool(self._update_running),
+            # 能不能自己换掉自己：只有 Windows 打包版能
+            "can_apply": bool(asset) and update.can_self_update(),
+            "auto": bool(self.settings.get("update_check", True)),
+            "error": str(cur.get("error") or ""),
+            "note": self._update_note,
+        }
+
+    def check_update(self, force: bool = False) -> tuple:
+        """问一次 GitHub。force=False 时一天最多一次（启动时用）。"""
+        if self._update_running:
+            return False, "正在检查更新 —— 等这一轮跑完"
+        if not force:
+            last = int(self.settings.get("update_checked_at") or 0)
+            if last and time.time() - last < 86400 and str(self._update.get("latest") or ""):
+                return False, "今天已经查过了"
+        self._update_running = True
+        self._memo = (0.0, None)
+        threading.Thread(target=self._check_update_run, args=(bool(force),),
+                         name="moor-update", daemon=True).start()
+        return True, "正在检查更新"
+
+    def _check_update_run(self, force: bool) -> None:
+        try:
+            res = update.check(current=VERSION)
+            self._update = res
+            try:
+                self.settings.set(update_checked_at=int(res.get("checked_at") or time.time()),
+                                  update_latest=str(res.get("latest") or ""))
+            except Exception as e:  # noqa: BLE001
+                log.warning("记更新状态失败：%s", e)
+            if res.get("available"):
+                self._notify("有新版本 v" + str(res.get("latest")),
+                             "设置 → 关于，点「下载并更新」" if update.can_self_update()
+                             else "设置 → 关于，点「去下载」")
+            elif res.get("ok") and force:
+                self._notify("已经是最新版本", "v" + VERSION)
+            elif force and res.get("error"):
+                self._notify("检查更新失败", str(res.get("error")))
+        except Exception as e:  # noqa: BLE001
+            log.warning("检查更新出错：%s", e)
+            self._update = {"ok": False, "current": VERSION, "error": str(e)[:120],
+                            "checked_at": int(time.time())}
+        finally:
+            self._update_running = False
+            self._memo = (0.0, None)
+
+    def apply_update(self) -> tuple:
+        """下载安装包并安排替换。只有 Windows 打包版能真的换掉自己。"""
+        asset = (self._update or {}).get("asset") or {}
+        if not asset:
+            return False, "先检查更新 —— 确认有新版再下载"
+        if self._update_running:
+            return False, "正在检查更新 —— 等这一轮跑完"
+        self._update_note = "正在下载更新包…"
+        self._memo = (0.0, None)
+        try:
+            zip_path = update.download(asset, paths.DATA / "updates")
+        except Exception as e:  # noqa: BLE001
+            self._update_note = "下载失败：" + str(e)[:80]
+            return False, self._update_note
+        if not update.can_self_update():
+            update.open_page(str((self._update or {}).get("page") or update.PAGE))
+            self._update_note = "源码运行 / 非 Windows：已打开下载页，覆盖后重启即可"
+            return False, self._update_note
+        ok, note = update.apply(zip_path, paths.ROOT)
+        self._update_note = note
+        if ok:
+            # 先把这句话送回界面，再退出：0.8 秒够界面把 toast 画出来
+            threading.Timer(0.8, self.request_quit).start()
+        return ok, note
+
     def state_view(self) -> dict:
         now = time.time()
         cached_at, cached = self._memo
@@ -793,6 +888,7 @@ class App:
             },
             "profiles": profiles,
             "next_probe_s": int(self.sticky.next_check_in()),
+            "update": self.update_state(),
             "notes": list(self._notes),
             "settings": {
                 "mixed_port": self.settings.mixed_port,

@@ -47,6 +47,10 @@ DEFAULTS: dict[str, Any] = {
     "theme": "auto",
     "lang": "auto",
     "view": "simple",
+    # 更新检查：打包版启动后悄悄问一次 GitHub（一天最多一次）。关掉就完全不联网。
+    "update_check": True,
+    "update_checked_at": 0,
+    "update_latest": "",
     "port_base": 17891,
 }
 

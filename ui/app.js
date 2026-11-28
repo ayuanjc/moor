@@ -73,6 +73,8 @@ const MOCK = {
   ],
   settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
   autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
+  update: { current: '0.3.2', latest: '0.3.2', available: false, page: '', asset: '',
+    asset_size: 0, checked_at: 0, checking: false, can_apply: true, auto: true, error: '', note: '' },
 };
 
 /* ── 状态 ─────────────────────────────────────────── */
@@ -501,6 +503,7 @@ function act(fn, okText) {
 const NAV = [
   { k: 'accounts', t: '账号', ico: '<circle cx="8" cy="5.4" r="2.5"/><path d="M2.9 13.7c0-2.7 2.3-4.3 5.1-4.3s5.1 1.6 5.1 4.3"/>' },
   { k: 'exits', t: '出口', ico: '<path d="M2.6 8h9.6"/><path d="M8.8 4.4 12.4 8l-3.6 3.6"/>' },
+  { k: 'check', t: '自检', ico: '<path d="M8 2.2 13 4v4.1c0 3.1-2.1 5-5 5.9-2.9-.9-5-2.8-5-5.9V4z"/><path d="M5.8 8.1 7.4 9.7l3-3.2"/>' },
   { k: 'settings', t: '设置', ico: '<path d="M2.6 5.6h10.8M2.6 10.4h10.8"/><circle cx="6" cy="5.6" r="1.7" fill="currentColor" stroke="none"/><circle cx="10.6" cy="10.4" r="1.7" fill="currentColor" stroke="none"/>' },
 ];
 function renderNav() {
@@ -910,6 +913,30 @@ function autostartRow(au) {
     '" data-act="toggle" data-k="autostart" aria-label="开机自启"></button>', note);
 }
 
+/* ── 更新 ─────────────────────────────────────────── */
+function updateRow(u) {
+  const x = u || {};
+  const cur = x.current || (S && S.version) || '';
+  const latest = x.latest || '';
+  let action, note;
+  if (x.checking) {
+    action = '<span class="dim"><span class="spin"></span> 检查中</span>';
+    note = '问一句 GitHub，几秒就知道';
+  } else if (x.available) {
+    action = x.can_apply
+      ? '<button class="btn" data-act="update-apply">下载并更新</button>'
+      : '<button class="btn ghost" data-act="update-open">去下载</button>';
+    note = '有新版 v' + esc(latest) + (x.can_apply
+      ? ' —— 下完退出 Moor，会自动替换再打开'
+      : ' —— 打开下载页，覆盖后重启');
+  } else {
+    action = '<button class="btn ghost" data-act="update-check">检查更新</button>';
+    note = latest ? '已是最新（线上 v' + esc(latest) + '）'
+      : (x.error ? esc(x.error) : (x.checked_at ? '上次查于 ' + ago(x.checked_at) : '还没查过'));
+  }
+  return row('版本', '<span class="mono">v' + esc(cur) + '</span> ' + action, note);
+}
+
 /* ── 外观 ─────────────────────────────────────────── */
 const THEMES = [['auto', '自动'], ['light', '浅色'], ['dark', '深色']];
 function applyTheme(t) {
@@ -946,6 +973,22 @@ function langRow() {
     '</button>').join('') + '</div>', '界面文字，数据不动');
 }
 
+function viewCheck() {
+  const l = leak || {};
+  const say = !leak
+    ? '还没查过 —— 点「查一遍」，十几项全在本机算，不上传。'
+    : (l.bad ? l.bad + ' 项要处理' : l.warn ? l.warn + ' 项不一致' : '没有发现明显冲突');
+  return '<div class="page">' +
+    '<div class="head"><div><h1>自检</h1><p class="say">' + esc(say) + '</p></div></div>' +
+    group('浏览器侧', leakRows()) +
+    group('谁管什么', [
+      row('Moor 管', '网络出口 —— 出口 IP、同一出口内的节点热切、漂移告警'),
+      row('Moor 不管', '浏览器指纹 —— 时区 / 语言 / UA / Canvas / GPU 由系统与浏览器决定'),
+      row('文档', '<span class="v dim">docs/浏览器自检与指纹边界.md</span>', '哪些能自己修、哪些越修越可疑'),
+    ].join('')) +
+  '</div>';
+}
+
 function viewSettings() {
   const m = (S && S.exitmap) || {};
   const st = (S && S.settings) || {};
@@ -980,9 +1023,9 @@ function viewSettings() {
       // macOS 没有托盘、打包后也没有控制台：界面上必须留一个出口，否则只能任务管理器
       row('退出', '<button class="btn ghost" data-act="quit">退出 Moor</button>', '内核会一起停掉'),
     ].join('')) +
-    group('浏览器自检', leakRows()) +
+
     group('关于', [
-      row('版本', esc((S && S.version) || '0.3.2')),
+      updateRow(S && S.update),
       row('数据', '全部在本机 <span class="v dim">data/</span>'),
       row('遥测', '零'),
     ].join('')) +
@@ -1058,6 +1101,7 @@ function renderMain() {
   if (!S) h = viewLoading();
   else if (route === 'detail') h = viewDetail(active);
   else if (route === 'exits') h = viewExits();
+  else if (route === 'check') h = viewCheck();
   else if (route === 'settings') h = viewSettings();
   else h = viewAccounts();
   el.innerHTML = h;
@@ -1142,6 +1186,20 @@ function doDel(id) {
 }
 function doConsist(id) { act(() => post('/api/consist', { id }), '检查完成'); }
 /* 只测一个出口：详情页点「测一下」。force 让它真的去问一次，不吃 24 小时缓存。 */
+function doUpdate(what) {
+  if (what === 'apply') {
+    act(() => post('/api/update', { action: 'apply' }), '开始下载更新包…');
+    return;
+  }
+  act(() => post('/api/update', { action: 'check', force: true }), '正在检查更新…');
+}
+function doUpdateOpen() {
+  const u = (S && S.update) || {};
+  const url = u.page || 'https://github.com/ayuanjc/moor/releases/latest';
+  window.open(url, '_blank', 'noopener');
+  toast('下载页已打开');
+}
+
 function doPurityOne(ip) {
   const pu = (S && S.purity) || {};
   if (!ip) return;
@@ -1222,6 +1280,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'consist') doConsist(id || active);
   else if (a === 'purity')  doPurity();
   else if (a === 'purity-one') doPurityOne(el.getAttribute('data-ip') || '');
+  else if (a === 'update-check' || a === 'update-apply') doUpdate(a === 'update-apply' ? 'apply' : 'check');
+  else if (a === 'update-open') doUpdateOpen();
   else if (a === 'quit')    doQuit();
   else if (a === 'leak')    doLeak();
   else if (a === 'fix')    doFix(id || active, el.getAttribute('data-a'));
