@@ -18,8 +18,10 @@ from .paths import SETTINGS, ensure_dirs
 log = logging.getLogger("settings")
 
 DEFAULTS: dict[str, Any] = {
-    "mixed_port": 7891,
-    "controller_port": 9091,
+    # 默认端口刻意避开 7891/9091：那是主流客户端的默认口，撞上就会互相抢。
+    # 抢输的一方用户看到的是「网全断了」，而他并不知道是谁干的。
+    "mixed_port": 17991,
+    "controller_port": 17992,
     "ui_port": 7900,
     "secret": "",
     "kernel_path": "",

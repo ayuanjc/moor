@@ -195,9 +195,26 @@ def _make_handler(app):
 
 
 def serve(app, host: str = "127.0.0.1", port: int = 0, open_browser: bool = True):
-    port = int(port or (app.settings.get("ui_port") or 7900))
-    httpd = ThreadingHTTPServer((host, port), _make_handler(app))
+    """起界面服务。端口被占就换一个随机的，并把结果写回设置。
+
+    固定端口在别人机器上经常撞（Windows 会报 WinError 10013，看起来像权限问题），
+    对一个「双击就能用」的软件来说，起不来比换个端口难看得多。
+    """
+    want = int(port or (app.settings.get("ui_port") or 7900))
+    try:
+        httpd = ThreadingHTTPServer((host, want), _make_handler(app))
+    except OSError as e:
+        log.warning("界面端口 %d 用不了（%s），改用随机端口", want, e)
+        httpd = ThreadingHTTPServer((host, 0), _make_handler(app))
     httpd.daemon_threads = True
+    real = int(httpd.server_address[1])
+    if real != want:
+        try:
+            app.settings["ui_port"] = real
+            app.settings.save()
+        except Exception:  # noqa: BLE001
+            pass
+    port = real
     url = "http://" + host + ":" + str(port) + "/"
     log.info("界面在 %s", url)
     print("Moor 界面：", url, flush=True)

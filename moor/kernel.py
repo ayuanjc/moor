@@ -74,6 +74,37 @@ def port_owner_hint(port: int) -> str:
     return ""
 
 
+def _pid_exe(pid: str) -> str:
+    """拿进程的可执行文件路径，拿不到返回空串。
+
+    只靠进程名判断是不够的：用户常同时装着两三个基于 mihomo 的客户端，
+    名字一模一样，路径才是身份。
+    """
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-Process -Id " + str(int(pid)) + " -ErrorAction SilentlyContinue).Path"],
+            capture_output=True, timeout=10, creationflags=CREATE_NO_WINDOW,
+        ).stdout.decode("utf-8", errors="replace").strip()
+        return out
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _is_own_kernel(hint: str) -> bool:
+    """"PID 1234 mihomo.exe" 是不是本程序启动的那个内核。"""
+    parts = hint.split()
+    if len(parts) < 2 or parts[0] != "PID" or not parts[1].isdigit():
+        return False
+    exe = _pid_exe(parts[1])
+    if not exe:
+        return False
+    try:
+        return Path(exe).resolve() == Path(MIHOMO).resolve()
+    except OSError:
+        return False
+
+
 def _kill_pid_from_hint(hint: str) -> None:
     """port_owner_hint 返回 "PID 1234 mihomo.exe"，只对 mihomo 下手。
 
@@ -269,14 +300,17 @@ class Kernel:
             log.error(self.last_error)
             return False
 
-        port = _port(self.settings, "mixed_port", 7891)
-        ctrl = _port(self.settings, "controller_port", 9091)
+        port = _port(self.settings, "mixed_port", 17991)
+        ctrl = _port(self.settings, "controller_port", 17992)
         for p_, why in ((port, "混合端口"), (ctrl, "控制端口")):
             if not port_free(p_):
                 owner = port_owner_hint(p_)
                 # 上一次异常退出（强杀/崩溃）会留下孤儿的 mihomo 占着端口，直接清掉
-                if "mihomo" in owner.lower():
-                    log.warning("%s %s 被残留内核占用（%s），清理后重启", why, p_, owner)
+                # 只清理「自己上一次留下的孤儿内核」。端口上挂着别人的 mihomo
+                # （用户的另一个客户端）时绝不能动：那个端口正撑着整台机器的代理，
+                # 杀掉它等于让用户瞬间断网，而他不知道是谁干的。
+                if "mihomo" in owner.lower() and _is_own_kernel(owner):
+                    log.warning("%s %s 是本程序残留的内核（%s），清理后重启", why, p_, owner)
                     _kill_pid_from_hint(owner)
                     for _ in range(20):
                         if port_free(p_):
