@@ -11,18 +11,25 @@ import threading
 import time
 from typing import Any
 
-from . import ai_exitmap, aiaccounts, aiconsist, configgen, logger, paths, sticky as sticky_mod, subscription
+from . import (ai_exitmap, aiaccounts, aiconsist, autostart, configgen, logger, paths,
+               purity, sticky as sticky_mod, subscription)
 from .api import ApiError, MihomoAPI
 from .kernel import Kernel
 from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
                "Direct", "Reject", "Compatible", "Pass"}
+
+
+# 前端 applyTheme 只认这三个值；别的值到了界面上就是 auto。
+THEMES = ("auto", "light", "dark")
+# 界面语言：auto = 跟着浏览器；zh / en 是用户自己按下的键。
+LANGS = ("auto", "zh", "en")
 
 
 class App:
@@ -35,9 +42,17 @@ class App:
         self.kernel = Kernel(self.api, self.settings)
         self.sticky = sticky_mod.Sticky(
             self.settings, self.api, port=self.settings.mixed_port,
-            notify=self._notify, busy=lambda: self._work)
+            notify=self._notify, busy=lambda: self._work,
+            ports=self._listener_ports)
+        self.ui_notify = None       # run.py 装好托盘后指向 Tray.notify
+        self.quit_hook = None       # run.py 装好界面服务后指向 httpd.shutdown
         self._lock = threading.RLock()
+        # 内核独占：_work 是给别人看的标志，_work_lock 才是真正的椅子。
+        # 以前是「先看 _work 再等，然后 _work = True」，两步之间没有原子性，
+        # 两个线程同时通过检查就会一起跑画像，互相打断（55 个节点全假失败那次）。
         self._work = False
+        self._work_lock = threading.Lock()
+        self._cfg: dict | None = None      # 最近一次写盘的配置，端口/组都从这里读
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_exit: dict = {}
@@ -45,13 +60,82 @@ class App:
         self._memo: tuple = (0.0, None)
         self._consist_cache: dict = {}
         self._sub = subscription.load_cache()
+        self._purity_running = False
+        self._purity_progress: tuple = (0, 0, "")
+        self._purity_last: dict = {}
         self.started_at = int(time.time())
+        self._ensure_ports()
+
+    def _ensure_ports(self) -> None:
+        """把每个档案的本地端口写进档案库：端口发出去之后不再随档案增删而移动。"""
+        db = self.sticky.db
+        try:
+            if aiaccounts.ensure_ports(db, self.settings.port_base,
+                                       configgen.reserved_ports(self.settings)):
+                aiaccounts.save(db)
+        except Exception as e:  # noqa: BLE001 - 写不进去不影响本次运行，端口照算
+            log.warning("档案端口写不进档案库：%s", e)
+
+    def _listener_ports(self) -> dict:
+        """档案 id → 真正在监听的本地端口。
+
+        停用的档案、池子被门槛滤空的档案都不生成 listener —— 那个端口上没有人
+        听，量出来的东西不是这个档案的。宁可标成「量不到」，也不要拿别人的出口
+        去对账。
+        """
+        try:
+            plan = configgen.profile_ports(self.sticky.profiles(), self.settings)
+        except Exception as e:  # noqa: BLE001
+            log.warning("算不出档案端口：%s", e)
+            return {}
+        cfg = self._cfg if isinstance(self._cfg, dict) else None
+        live: set[str] | None = None
+        if cfg:
+            live = set()
+            for item in cfg.get("listeners") or []:
+                name = str((item or {}).get("name") or "")
+                if name.startswith("ai-"):
+                    live.add(name[3:])
+        out: dict[str, int] = {}
+        for pid, port in (plan or {}).items():
+            try:
+                value = int(port or 0)
+            except (TypeError, ValueError):
+                continue
+            if value <= 0:
+                continue
+            if live is not None and str(pid) not in live:
+                continue
+            out[str(pid)] = value
+        return out
+
+    def _claim_work(self, timeout: float = 120.0) -> bool:
+        """抢「内核独占」这把椅子。抢到就返回 True，超时返回 False。"""
+        deadline = time.time() + timeout
+        while True:
+            if self._work_lock.acquire(blocking=False):
+                self._work = True
+                return True
+            if time.time() >= deadline:
+                return False
+            time.sleep(0.5)
+
+    def _release_work(self) -> None:
+        self._work = False
+        try:
+            self._work_lock.release()
+        except RuntimeError:  # noqa: BLE001 - 没拿着就放，说明有人重复调用
+            pass
 
     # ── 生命周期 ───────────────────────────────────────
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        # 对一次账：意图开着但项没了 / exe 被挪了路径变了，都在这里修
+        ok, why = autostart.sync(bool(self.settings.get("autostart")))
+        if not ok:
+            log.warning("开机自启对账失败：%s", why)
         self._thread = threading.Thread(target=self._loop, name="moor-main", daemon=True)
         self._thread.start()
         log.info("Moor %s 启动，数据目录 %s", VERSION, paths.DATA)
@@ -63,6 +147,14 @@ class App:
         except Exception as e:  # noqa: BLE001
             log.warning("停止内核失败: %s", e)
 
+    def request_quit(self) -> None:
+        """退出请求统一走这里：托盘菜单和 POST /api/quit 都关界面服务，主线程收尾。"""
+        hook = self.quit_hook
+        if hook is None:
+            log.info("没有退出钩子（被当库调用？），忽略这条退出请求")
+            return
+        threading.Thread(target=hook, name="moor-quit-req", daemon=True).start()
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
@@ -73,7 +165,9 @@ class App:
                     self._last_exit = out["exit"]
             except Exception as e:  # noqa: BLE001
                 log.warning("后台巡检失败: %s", e)
-            self._stop.wait(20)
+            # 节奏由 Sticky 决定：探针 BAD 之后它把到期时间压到 retry_interval
+            # （默认 30 秒），全好则是一个 probe_interval。这里只负责别睡过头。
+            self._stop.wait(min(20.0, max(2.0, self.sticky.next_check_in())))
 
     def _notify(self, title: str, msg: str = "") -> None:
         text = (title + "：" + msg) if msg else title
@@ -81,6 +175,13 @@ class App:
         with self._lock:
             self._notes.append({"at": int(time.time()), "text": text})
             self._notes = self._notes[-20:]
+        # 气泡放锁外面发：那是跨进程调用，不该占着状态锁
+        cb = self.ui_notify
+        if cb is not None:
+            try:
+                cb(title, msg)
+            except Exception as e:  # noqa: BLE001
+                log.warning("托盘气泡失败: %s", e)
 
     # ── 节点 ───────────────────────────────────────────
     def nodes(self) -> list:
@@ -107,12 +208,19 @@ class App:
         )
 
     def apply(self, why: str = "") -> tuple:
-        sub = subscription.load_cache()
-        if not sub.get("proxies"):
-            return False, "还没有订阅：先去设置里填订阅地址"
-        self._sub = sub
+        # 内存里有节点就用内存的：导入刚成功、缓存文件却写不进去（只读目录、
+        # 杀软锁文件）时，不该反过来告诉用户「还没有订阅」。
+        if (self._sub or {}).get("proxies"):
+            sub = self._sub
+        else:
+            sub = subscription.load_cache()
+            if not sub.get("proxies"):
+                return False, "还没有订阅：先去设置里填订阅地址"
+            self._sub = sub
+        self._ensure_ports()
         cfg = self._build()
         target = configgen.write(cfg)
+        self._cfg = cfg      # 端口表/监听器以真正写下去的那份为准
         if self.kernel.running():
             try:
                 self.api.reload(str(target))
@@ -123,18 +231,36 @@ class App:
         self._memo = (0.0, None)
         return True, ""
 
-    def import_sub(self, url: str, ua: str = "") -> tuple:
-        if not url.strip():
+    def import_sub(self, url: str, ua: str = "", fallbacks=None) -> tuple:
+        """导入订阅：主地址先试，不通就按顺序试备用。
+
+        fallbacks=None 表示「沿用已存的备用列表」（老前端不带这个字段时别把它清空），
+        fallbacks=[] 才是「明确清空」。sub_url 只记用户填的主地址。
+        """
+        primary = str(url or "").strip()
+        if not primary:
             return False, "订阅地址是空的"
+        if fallbacks is None:
+            extra = subscription.clean_urls(self.settings.get("sub_fallbacks") or [])
+        else:
+            extra = subscription.clean_urls(fallbacks)
+        use_ua = str(ua or "").strip() or str(self.settings.get("sub_ua") or "clash.meta")
         try:
-            sub = subscription.import_url(url.strip(), ua or str(self.settings.get("sub_ua") or "clash.meta"))
+            sub, used, _errors = subscription.try_sources([primary] + extra, use_ua)
         except subscription.SubscriptionError as e:
             return False, str(e)
         except Exception as e:  # noqa: BLE001
             return False, "下载失败：" + str(e)[:160]
         self._sub = sub
-        self.settings.set(sub_url=url.strip(), sub_ua=sub.get("_ua") or "")
-        self._notify("订阅已导入", str(len(sub.get("proxies") or [])) + " 个节点")
+        nodes = str(len(sub.get("proxies") or []))
+        self.settings.set(sub_url=primary, sub_ua=sub.get("_ua") or "",
+                          sub_fallbacks=extra, sub_used=used)
+        if used != primary:
+            self._notify("主订阅不通，已换备用",
+                         (subscription.safe_host(used) or "备用地址") + " · " + nodes + " 个节点")
+            log.warning("主订阅不可用，本次由备用订阅提供：%s", subscription.safe_host(used))
+        else:
+            self._notify("订阅已导入", nodes + " 个节点")
         return self.apply("订阅")
 
     def kernel_start(self) -> tuple:
@@ -193,13 +319,21 @@ class App:
         self.sticky.reload()
         return self.apply("删除档案")
 
-    def lock(self, pid: str, ip: str = "") -> tuple:
+    def lock(self, pid: str, ip: str = "", service: str = "") -> tuple:
         prof = aiaccounts.get(self.sticky.db, pid)
         if prof is None:
             return False, "没有这个档案"
         target = ip.strip() or self.sticky.exit_ip() or str(self._last_exit.get("ip") or "")
         if not target:
             return False, "还不知道当前出口 —— 先建一次出口画像"
+        if service:
+            # 分锁只改 service_locks，主锁、绑定节点、选中的节点全都不动
+            ok, why = aiaccounts.set_service_lock(prof, service, target)
+            if not ok:
+                return False, why
+            aiaccounts.save(self.sticky.db)
+            ok2, note2 = self.apply("服务分锁")
+            return True, ("" if ok2 else note2)
         ok, why = aiaccounts.lock(prof, target)
         if not ok:
             return False, why
@@ -227,10 +361,17 @@ class App:
         pool = self.sticky.pool_of(ip)
         return pool[0] if pool else ""
 
-    def unlock(self, pid: str, why: str = "") -> tuple:
+    def unlock(self, pid: str, why: str = "", service: str = "") -> tuple:
         prof = aiaccounts.get(self.sticky.db, pid)
         if prof is None:
             return False, "没有这个档案"
+        if service:
+            ok, why2 = aiaccounts.clear_service_lock(prof, service, why or "用户解除")
+            if not ok:
+                return False, why2
+            aiaccounts.save(self.sticky.db)
+            ok2, note2 = self.apply("解除分锁")
+            return True, ("" if ok2 else note2)
         aiaccounts.unlock(prof, why or "用户解锁")
         aiaccounts.save(self.sticky.db)
         ok2, note2 = self.apply("解锁")
@@ -248,27 +389,71 @@ class App:
         def run() -> None:
             # 内核是独占资源：巡检、测速、切节点都要它。抢不到就排队等一两分钟，
             # 直接报「被占用」会让用户刚启动时点一次失败一次。
-            deadline = time.time() + 120
-            while self._work and time.time() < deadline:
-                time.sleep(0.5)
-            if self._work:
+            if not self._claim_work(120.0):
                 self._notify("出口测绘放弃", "内核一直被其它任务占用，稍后重试")
                 return
-            self._work = True
             try:
                 out = self.sticky.rebuild(nodes, group, force=True)
                 if out.get("ok"):
                     self._notify("出口测绘完成",
                                  str(len((out.get("exitmap") or {}).get("exits") or {})) + " 个出口")
+                    # 画像一出来就顺手量纯净度：它是直连查的，不占内核也不占 busylock，
+                    # 顺手做掉，用户就不用再记着点一次按钮（门槛才有数据可用）。
+                    res = self._measure_purity_sync()
+                    if res.get("scored"):
+                        self._notify("出口纯净度已更新", str(res["scored"]) + " 个出口")
                     self.apply("画像")
                 else:
                     self._notify("出口测绘失败", str(out.get("error") or ""))
             finally:
-                self._work = False
+                self._release_work()
                 self._memo = (0.0, None)
 
         threading.Thread(target=run, name="moor-exitmap", daemon=True).start()
         return True, ""
+
+    # ── 出口纯净度 ─────────────────────────────────────
+    def measure_purity(self, force: bool = False) -> tuple:
+        """量一遍出口纯净度（直连查，不占内核），量完重新生成配置。"""
+        if self._purity_running:
+            return False, "纯净度正在测，等这一轮跑完"
+        if not ((self.sticky.exitmap() or {}).get("exits")):
+            return False, "还没有出口画像 —— 先建一次画像，再测纯净度"
+
+        def run() -> None:
+            res = self._measure_purity_sync(force=force)
+            if res.get("scored"):
+                self._notify("出口纯净度已更新", str(res["scored"]) + " 个出口")
+            elif res.get("ips"):
+                self._notify("出口纯净度没测到", "数据源没回话，门槛这一轮按放行处理")
+            self.apply("纯净度")
+
+        self._purity_running = True
+        threading.Thread(target=run, name="moor-purity", daemon=True).start()
+        return True, ""
+
+    def _measure_purity_sync(self, force: bool = False) -> dict:
+        ips = [str(ip) for ip in ((self.sticky.exitmap() or {}).get("exits") or {})]
+        self._purity_running = True
+        try:
+            out = purity.measure(ips, force=force, on_progress=self._purity_tick)
+        except Exception as e:  # noqa: BLE001
+            log.warning("纯净度测量失败: %s", e)
+            out = {"ips": len(ips), "scored": 0, "reused": 0,
+                   "failed": {ip: str(e)[:80] for ip in ips}, "ms": 0}
+        finally:
+            self._purity_running = False
+            self._purity_progress = (0, 0, "")
+            self._memo = (0.0, None)
+        self._purity_last = {"at": int(time.time()), "ips": int(out.get("ips") or 0),
+                             "scored": int(out.get("scored") or 0),
+                             "reused": int(out.get("reused") or 0),
+                             "failed": len(out.get("failed") or {}),
+                             "ms": int(out.get("ms") or 0)}
+        return out
+
+    def _purity_tick(self, done: int, total: int, ip: str) -> None:
+        self._purity_progress = (done, total, ip)
 
     # ── 自洽 ───────────────────────────────────────────
     def consist(self, pid: str = "") -> dict:
@@ -322,10 +507,50 @@ class App:
         self._memo = (0.0, None)
         return True, ""
 
+    def current_theme(self) -> str:
+        value = str(self.settings.get("theme") or "").strip().lower()
+        return value if value in THEMES else "auto"
+
+    def set_theme(self, theme: str) -> tuple:
+        """外观只影响界面，不碰内核；但 state 是整份缓存（1.2 秒），必须让缓存失效。"""
+        value = str(theme or "").strip().lower()
+        if value not in THEMES:
+            return False, "theme 只能是 auto / light / dark"
+        self.settings.set(theme=value)
+        # 不清这份缓存，写接口回的 state 还是旧主题，界面会立刻被拽回去
+        self._memo = (0.0, None)
+        return True, ""
+
+    def current_lang(self) -> str:
+        value = str(self.settings.get("lang") or "").strip().lower()
+        return value if value in LANGS else "auto"
+
+    def set_lang(self, lang: str) -> tuple:
+        """语言和外观一样只影响界面；同样要让 state 整份缓存失效。"""
+        value = str(lang or "").strip().lower()
+        if value not in LANGS:
+            return False, "lang 只能是 auto / zh / en"
+        self.settings.set(lang=value)
+        self._memo = (0.0, None)
+        return True, ""
+
     def set_sticky(self, on: bool) -> tuple:
         self.settings.set(sticky=bool(on))
         self._memo = (0.0, None)
         return True, ""
+
+    def set_autostart(self, on: bool) -> tuple:
+        """先改正实际状态，成功了才改意图 —— 反过来会留下「界面说开着」的谎。"""
+        want = bool(on)
+        if want and not autostart.supported():
+            return False, "开机自启只在 Windows 上支持"
+        ok, why = autostart.sync(want)
+        if not ok:
+            return False, why
+        self.settings.set(autostart=want)
+        self._memo = (0.0, None)
+        log.info("开机自启%s", "已开" if want else "已关")
+        return True, ("开机后自动启动，静默不弹界面" if want else "已取消开机自启")
 
     # ── 状态文档 ───────────────────────────────────────
     def state_view(self) -> dict:
@@ -347,19 +572,47 @@ class App:
             "v6": ai_exitmap.is_v6(str(last.get("ip") or "")),
         }
 
+        recs = purity.load()
+        floor = int(self.settings.get("purity_floor") or 60)
         pools = []
+        unknown_exits = 0
         for ip, item in (exitmap or {}).get("exits", {}).items():
             nodes = list(item.get("nodes") or [])
-            pools.append({"ip": ip, "loc": item.get("loc") or "", "count": len(nodes), "nodes": nodes})
+            pv = purity.verdict(ip, floor, recs.get(ip))
+            if not pv["known"]:
+                unknown_exits += 1
+            pools.append({"ip": ip, "loc": item.get("loc") or "", "count": len(nodes), "nodes": nodes,
+                          "purity": {"known": pv["known"], "score": pv["score"],
+                                     "grade": pv["grade"], "ok": pv["ok"]}})
         pools.sort(key=lambda x: (-int(x["count"]), str(x["ip"])))
+        purity_sum = purity.summary(floor, recs)
+        purity_sum["exits"] = len(pools)
+        purity_sum["unknown"] = unknown_exits
 
         base = self.settings.port_base
+        # 和 configgen._assign_ports 同一份计算：界面上显示的端口就是 listener 的端口
+        ports = configgen.profile_ports(self.sticky.profiles(), self.settings)
         profiles = []
-        for index, prof in enumerate(self.sticky.profiles()):
+        for prof in self.sticky.profiles():
             ip = str(prof.get("locked_ip") or "")
             svc = str(prof.get("service") or "anthropic")
             loc = ai_exitmap.loc_of(exitmap, ip) if ip else ""
             consist = self._consist(svc, loc)
+            # 未锁定档案在配置里拿到的是「全部节点」（见 configgen._profile_groups），
+            # 状态页也要按同一口径算，否则界面会显示池子 0 个而组里其实有节点。
+            if ip:
+                pool_nodes = ai_exitmap.pool(exitmap, ip)
+            else:
+                pool_nodes = [str(n) for item in ((exitmap or {}).get("exits") or {}).values()
+                              for n in (item.get("nodes") or [])]
+            my_floor = prof.get("purity_floor")
+            try:
+                my_floor = int(my_floor) if isinstance(my_floor, (int, float)) else floor
+            except (TypeError, ValueError):
+                my_floor = floor
+            gate = (purity.filter_pool(pool_nodes, exitmap, my_floor, recs=recs)
+                    if pool_nodes else {"pool": [], "dropped": [], "unknown": 0,
+                                        "emptied": False, "floor": my_floor})
             profiles.append({
                 "id": str(prof.get("id")),
                 "name": str(prof.get("name") or prof.get("id")),
@@ -368,10 +621,18 @@ class App:
                 "locked_ip": ip,
                 "locked_at": prof.get("locked_at") or 0,
                 "loc": loc,
-                "pool": len(ai_exitmap.pool(exitmap, ip)) if ip else 0,
+                "pool": len(pool_nodes),
+                "pool_kept": len(gate["pool"]),
+                "pool_gate": {"floor": gate["floor"],
+                              "dropped": [[n, i, s] for n, i, s in gate["dropped"]],
+                              "unknown": gate["unknown"],
+                              "emptied": bool(gate["emptied"])},
+                "service_locks": aiaccounts.service_locks(prof),
+                "service_pools": {svc: len(ai_exitmap.pool(exitmap, sip))
+                                  for svc, sip in aiaccounts.service_locks(prof).items()},
                 "bind_node": str(prof.get("bind_node") or ""),
                 "group": str(prof.get("bind_group") or aiaccounts.bind_group(str(prof.get("id")))),
-                "port": base + index,
+                "port": ports.get(str(prof.get("id") or ""), 0),
                 "drift_30d": aiaccounts.drift_count(prof),
                 "probe": dict(prof.get("last_probe") or {}),
                 "consist": consist,
@@ -391,8 +652,14 @@ class App:
                 "url": str(self.settings.get("sub_url") or ""),
                 "ua": str(self.settings.get("sub_ua") or ""),
                 "nodes": len((self._sub or {}).get("proxies") or []),
+                "fallbacks": [str(u) for u in (self.settings.get("sub_fallbacks") or [])],
+                "used": str(self.settings.get("sub_used") or ""),
+                "fallback_used": bool(self.settings.get("sub_used"))
+                and str(self.settings.get("sub_used")) != str(self.settings.get("sub_url") or ""),
             },
             "data_dir": str(paths.DATA),
+            "services": dict(aiaccounts.SERVICE_LABEL),
+            "autostart": autostart.state(bool(self.settings.get("autostart"))),
             "exit": exit_info,
             "exitmap": {
                 "exists": bool(exitmap),
@@ -401,21 +668,43 @@ class App:
                 "nodes_ok": (exitmap or {}).get("nodes_ok") or 0,
                 "failed": len((exitmap or {}).get("failed") or {}),
                 "v6_nodes": len(ai_exitmap.v6_nodes(exitmap)),
+                "duration_ms": int((exitmap or {}).get("duration_ms") or 0),
+                "avg_probe_ms": int(((exitmap or {}).get("timing") or {}).get("avg_probe_ms") or 0),
                 "stale": bool(fresh.get("stale", True)),
                 "age_s": fresh.get("age_s"),
                 "building": bool(self.sticky.building),
                 "progress": self.sticky.state().get("progress") or {},
             },
             "pools": pools[:40],
+            "purity": {
+                "scored": purity_sum["scored"],
+                "avg": purity_sum["avg"],
+                "floor": floor,
+                "below": purity_sum["below"],
+                "unknown": unknown_exits,
+                "exits": purity_sum["exits"],
+                "measured_at": purity_sum["measured_at"],
+                "age_s": purity_sum["age_s"],
+                "measuring": bool(self._purity_running),
+                "progress": {"done": self._purity_progress[0],
+                             "total": self._purity_progress[1],
+                             "ip": self._purity_progress[2]},
+                "last": dict(self._purity_last),
+            },
             "profiles": profiles,
+            "next_probe_s": int(self.sticky.next_check_in()),
             "notes": list(self._notes),
             "settings": {
                 "mixed_port": self.settings.mixed_port,
                 "controller_port": self.settings.controller_port,
                 "port_base": base,
                 "probe_interval": int(self.settings.get("probe_interval") or 600),
+                "retry_interval": self.sticky.retry_interval(),
                 "purity_floor": int(self.settings.get("purity_floor") or 60),
                 "drift_alert": bool(self.settings.get("drift_alert", True)),
+                # 手改 settings.json 写成 purple 也只会变成 auto：界面只认三个值
+                "theme": self.current_theme(),
+            "lang": self.current_lang(),
             },
             "fixed": list(getattr(self.settings, "fixed", []) or []),
         }

@@ -4,7 +4,9 @@ from __future__ import annotations
 import atexit
 import hashlib
 import logging
+import os
 import shutil
+import signal
 import socket
 import subprocess
 import threading
@@ -17,6 +19,19 @@ log = logging.getLogger("kernel")
 
 CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
+IS_WINDOWS = os.name == "nt"
+
+
+def spawn_flags(platform: str = os.name, *, group: bool = False) -> int:
+    """子进程创建标志。
+
+    Windows 要 CREATE_NO_WINDOW（否则每次起内核闪一个黑窗），内核还要
+    CREATE_NEW_PROCESS_GROUP（Ctrl+C 只送给本进程）。POSIX 上传非 0 会直接
+    ValueError: creationflags is only supported on Windows —— 内核起不来。
+    """
+    if not platform.startswith(("nt", "win")):
+        return 0
+    return CREATE_NO_WINDOW | (CREATE_NEW_PROCESS_GROUP if group else 0)
 
 
 # 端口收敛只有一处实现（settings.port_setting），这里保留 _port 这个名字
@@ -48,7 +63,15 @@ def port_free(port: int, host: str = "127.0.0.1") -> bool:
 
 
 def port_owner_hint(port: int) -> str:
-    """端口被占时给出「谁占的」提示。netstat/tasklist 输出是 GBK，必须显式解码。"""
+    """端口被占时给出「PID 1234 名字」的提示，查不到返回空串。"""
+    try:
+        return _owner_windows(port) if IS_WINDOWS else _owner_posix(port)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _owner_windows(port: int) -> str:
+    """netstat + tasklist 的输出是 GBK，必须显式解码。"""
     try:
         raw = subprocess.run(
             ["netstat", "-ano", "-p", "TCP"],
@@ -74,12 +97,43 @@ def port_owner_hint(port: int) -> str:
     return ""
 
 
+def _owner_posix(port: int) -> str:
+    """lsof 比 ss 好解析；精简镜像里两个都可能没装，那就只能报空。"""
+    pid = ""
+    for cmd in (["lsof", "-nP", "-iTCP:" + str(port), "-sTCP:LISTEN", "-t"],
+                ["ss", "-ltnp"]):
+        try:
+            raw = subprocess.run(cmd, capture_output=True, timeout=8).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        out = raw.decode("utf-8", errors="replace")
+        if cmd[0] == "lsof":
+            first = out.strip().splitlines()
+            pid = first[0].strip() if first else ""
+        else:
+            for line in out.splitlines():
+                if ":" + str(port) + " " in line and "pid=" in line:
+                    pid = line.split("pid=")[1].split(",")[0].strip()
+                    break
+        if pid.isdigit():
+            break
+        pid = ""
+    if not pid:
+        return ""
+    name = Path(_exe_posix(pid) or "").name
+    return f"PID {pid} {name}" if name else f"PID {pid}"
+
+
 def _pid_exe(pid: str) -> str:
     """拿进程的可执行文件路径，拿不到返回空串。
 
     只靠进程名判断是不够的：用户常同时装着两三个基于 mihomo 的客户端，
     名字一模一样，路径才是身份。
     """
+    return _exe_windows(pid) if IS_WINDOWS else _exe_posix(pid)
+
+
+def _exe_windows(pid: str) -> str:
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
@@ -89,6 +143,21 @@ def _pid_exe(pid: str) -> str:
         return out
     except (ValueError, OSError, subprocess.SubprocessError):
         return ""
+
+
+def _exe_posix(pid: str) -> str:
+    """/proc 只在 Linux 上有；macOS 退到 ps，名字能对但路径可能被截断。"""
+    try:
+        return os.readlink("/proc/" + str(int(pid)) + "/exe")
+    except (OSError, ValueError):
+        pass
+    try:
+        out = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="],
+                             capture_output=True, timeout=8).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    line = out.decode("utf-8", errors="replace").strip()
+    return line.split(" ")[0] if line else ""
 
 
 def _is_own_kernel(hint: str) -> bool:
@@ -121,15 +190,41 @@ def _kill_pid_from_hint(hint: str) -> None:
         log.warning("端口被 %s 占用（PID %s），不是本程序的内核，不处理",
                     name or "未知进程", parts[1])
         return
-    pid = parts[1]
+    _kill_pid(parts[1])
+
+
+def _kill_pid(pid: str) -> None:
     try:
-        subprocess.run(
-            ["taskkill", "/F", "/PID", pid],
-            capture_output=True, timeout=8,
-            creationflags=CREATE_NO_WINDOW,
-        )
-    except Exception:  # noqa: BLE001
-        pass
+        if IS_WINDOWS:
+            subprocess.run(
+                ["taskkill", "/F", "/PID", pid],
+                capture_output=True, timeout=8,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        else:
+            # SIGKILL 在 Windows 上不存在（那个分支只有 POSIX 会走到，
+            # 但常量在属性查找时就要存在，所以给个退路）
+            os.kill(int(pid), getattr(signal, "SIGKILL", signal.SIGTERM))
+    except Exception as e:  # noqa: BLE001
+        log.warning("清理残留内核失败 pid=%s: %s", pid, e)
+
+
+def _ensure_executable() -> None:
+    """POSIX 上从压缩包解出来的内核常常没带可执行位。
+
+    报出来的是 Permission denied，看起来像「内核坏了」，其实是 chmod 的事；
+    这里补一次比让人对着日志猜省事。Windows 不看这个位，直接返回。
+    """
+    if IS_WINDOWS:
+        return
+    try:
+        st = MIHOMO.stat()
+        if st.st_mode & 0o111:
+            return
+        MIHOMO.chmod(st.st_mode | 0o111)
+        log.info("给内核补上可执行位: %s", MIHOMO)
+    except OSError as e:
+        log.warning("内核可执行位检查失败: %s", e)
 
 
 def _digest(path: Path) -> str:
@@ -295,6 +390,7 @@ class Kernel:
             self.last_error = f"内核不存在: {MIHOMO}"
             log.error(self.last_error)
             return False
+        _ensure_executable()
         if not CONFIG.exists():
             self.last_error = "配置尚未生成"
             log.error(self.last_error)
@@ -340,7 +436,7 @@ class Kernel:
                     stdout=logf,
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,
-                    creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                    creationflags=spawn_flags(group=True),
                 )
             except Exception as e:  # noqa: BLE001
                 # 日志文件被占用/磁盘满时 open 也会抛，这里必须一起兜住，

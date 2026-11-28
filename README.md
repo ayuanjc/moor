@@ -7,7 +7,7 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-1d1d1f">
-  <img alt="version" src="https://img.shields.io/badge/version-v0.2.0-0071e3">
+  <img alt="version" src="https://img.shields.io/badge/version-v0.3.0-0071e3">
   <img alt="target" src="https://img.shields.io/badge/target-Windows%20%7C%20macOS-6e6e73">
   <img alt="telemetry" src="https://img.shields.io/badge/telemetry-none-34c759">
 </p>
@@ -29,9 +29,9 @@ Claude、ChatGPT、Gemini 上同时持有多个账号时，每个账号在服务
 | **输出** | 每个账号绑定一个出口 IP；换节点只允许在池内换，出池即拒绝 |
 | **数据** | 全部保存在本机 `data/`，零遥测 |
 
-当前版本 **v0.2**：界面、契约与后端全部接通。它自带一个 mihomo 内核实例，
-导入订阅即可测绘出口、系泊账号、在同池内自动热切。v0.1 冻结的 `GET /api/state`
-字段没有任何破坏性变更——界面与后端现在是同一条真实数据链。
+当前版本 **v0.3**：托盘常驻（无控制台窗口、第二次双击不起第二个进程）、出口纯净度硬门槛、
+一个档案按服务分别系泊、macOS / Linux 可运行；界面补齐暗色与中英文。`GET /api/state` 的字段
+只增不改 —— v0.2 的契约没有被破坏，旧数据目录可以直接升上来。
 
 ---
 
@@ -111,14 +111,17 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-只依赖 Python 3.9+ 与一个 mihomo 内核（`bin/mihomo.exe`，仓库不收录，从
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases) 里取 `Moor-0.3.0-win64.zip`，
+解开双击 `Moor.exe` 就能用 —— 内核与地理数据都已随包，不需要装 Python。
+
+从源码跑只依赖 Python 3.9+ 与一个 mihomo 内核（`bin/mihomo.exe`，仓库不收录，从
 [Releases](https://github.com/MetaCubeX/mihomo/releases) 取 `windows-amd64` 版，
 连同 `GeoIP.dat`、`GeoSite.dat`、`country.mmdb` 一起放进 `bin/`）。
 
 ```bash
 git clone https://github.com/ayuanjc/moor.git
 cd moor
-python run.py                    # 打开 http://127.0.0.1:7900/
+python run.py                    # 打开 http://127.0.0.1:7911/
 ```
 
 首次启动会生成 `data/settings.json` 与随机控制端口密钥。之后三步：
@@ -230,7 +233,19 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | --- | --- | --- |
 | v0.1 | 界面与接口契约：三视图、双密度、样例数据预览 | ✅ 已完成 |
 | v0.2 | 接管 mihomo：订阅导入、出口测绘、系泊、同池热切、六态探针、环境自洽 | ✅ 已完成 |
-| v0.3 | 漂移历史与曲线、出口信誉门槛实测、托盘与开机自启 | 计划中 |
+| v0.3.0 | 托盘常驻 + 单实例 + 无控制台窗口（`moor/tray.py` / `moor/singleinstance.py` / `POST /api/quit`） | ✅ 已发布 |
+| v0.3.0 | 探针 BAD 后 30 秒级复查 + 指数退避（`retry_interval`，复查轮跳过探针缓存） | ✅ 已发布 |
+| v0.3.0 | 画像分项计时（`timing` 段）+ 预算按节点数放大（`sticky.build_budget`） | ✅ 已发布 |
+| v0.3.0 | 画像提速：`settle` 盲等改成轮询组里的 `now` 确认切换（`ai_exitmap._confirm_switch`），真机 55 节点 163.8 s → 138.7 s | ✅ 已发布 |
+| v0.3.0 | 订阅多路兜底：主订阅不通按顺序试备用（`subscription.try_sources` / `sub_fallbacks` / `sub_used`） | ✅ 已发布 |
+| v0.3.0 | 出口纯净度实测 + 硬门槛：`moor/purity.py`（直连查 `ip.net.coffee`、24 小时缓存、`filter_pool` 接进 `configgen`）、`POST /api/purity`、出口页「纯净度」列 | ✅ 已发布 |
+| v0.3.0 | 一个档案按服务分别系泊：`profile.service_locks` + `configgen._service_groups()` + 端口级 `AND` 规则 + 界面「按服务分锁」 | ✅ 已发布 |
+| v0.3.0 | 浏览器指纹边界写清楚 + 设置页「浏览器自检」（WebRTC / 时区 / Canvas / GPU），`docs/浏览器自检与指纹边界.md` | ✅ 已发布 |
+| v0.3.0 | 开机自启：`moor/autostart.py`（HKCU Run 项 + 启动对账 + `--quiet` 静默启动）+ 设置页开关 | ✅ 已发布 |
+| v0.3.0 | 暗色模式：全量样式改走 CSS token，`settings.theme`（auto/light/dark）+ `POST /api/theme` + 设置页「外观」 | ✅ 已发布 |
+| v0.3.0 | 界面语言：`settings.lang`（auto/zh/en）+ `POST /api/lang` + 设置页「语言」，英文靠整句替换（`ui/i18n.js`） | ✅ 已发布 |
+| v0.3.0 | Windows 以外平台：`paths.app_data_dir()` / `kernel_exe_name()` / `kernel.spawn_flags()` 收口平台差异，`lsof`/`ss`/`os.kill`/可执行位分派，`disguise` 去顶层 `winreg` 并加 POSIX 指纹与 `.sh` 启动脚本 | ✅ 已发布（Windows 包；macOS / Linux 从源码跑，未在真机验证过内核） |
+| v0.4 | 漂移历史与曲线（托盘、开机自启、暗色、i18n、跨平台已在 v0.3.0 落地） | 计划中 |
 | v0.4 | 多平台打包（Windows / macOS）与自动更新 | 计划中 |
 
 v0.2 的真机实测（55 个节点，一条商业机场订阅，2026-11）：

@@ -28,6 +28,19 @@ def _stderr_note(text: str) -> None:
         pass
 
 
+def say(text: str) -> None:
+    """往控制台说一句人话；windowed 打包后 sys.stdout 是 None，只能落到日志里。"""
+    try:
+        out = sys.stdout
+        if out is not None:
+            out.write(str(text) + "\n")
+            out.flush()
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    logging.getLogger("main").info("%s", text)
+
+
 class _SafeRotating(RotatingFileHandler):
     """Windows 上滚动日志时文件常被占用（用户拿记事本开着、杀毒在扫），
     标准实现会抛 PermissionError；更糟的是它抛之前已经把 self.stream 关掉/置空，

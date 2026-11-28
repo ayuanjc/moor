@@ -17,8 +17,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
-import winreg
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,7 @@ from .paths import APPDATA_DIR, DATA, ensure_dirs
 
 log = logging.getLogger("disguise")
 
+IS_WINDOWS = os.name == "nt"
 CREATE_NO_WINDOW = 0x08000000
 # 时区备份必须放在「删 data 目录也不会丢」的地方：
 # 还原时区是救命操作，备份跟着程序目录走就会在一次重装后永久丢失原时区。
@@ -122,16 +123,31 @@ def tz_risk(exit_cc: str) -> tuple[bool, str]:
 
 
 def _run(cmd: list[str], timeout: float = 8.0) -> str:
+    # creationflags 只在 Windows 上合法（POSIX 传非 0 直接 ValueError），
+    # 编码也只有 Windows 的 tzutil/tasklist 会吐 GBK。
+    kw: dict[str, Any] = {}
+    if IS_WINDOWS:
+        kw["creationflags"] = CREATE_NO_WINDOW
     try:
-        out = subprocess.run(cmd, capture_output=True, timeout=timeout,
-                             creationflags=CREATE_NO_WINDOW).stdout
-        return out.decode("gbk", errors="replace").strip()
+        out = subprocess.run(cmd, capture_output=True, timeout=timeout, **kw).stdout
+        return out.decode("gbk" if IS_WINDOWS else "utf-8", errors="replace").strip()
     except Exception as e:  # noqa: BLE001
         log.debug("命令失败 %s: %s", cmd, e)
         return ""
 
 
+def _winreg():
+    """winreg 只在 Windows 上有；惰性导入，别让整个模块 import 就崩。"""
+    import winreg
+
+    return winreg
+
+
 def _reg(path: str, name: str) -> str:
+    try:
+        winreg = _winreg()
+    except ImportError:
+        return ""
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ) as k:
             v, _ = winreg.QueryValueEx(k, name)
@@ -141,7 +157,84 @@ def _reg(path: str, name: str) -> str:
 
 
 # ────────────────────────── 读取本机指纹 ──────────────────────────
+def _posix_tz_id() -> str:
+    """当前时区名：TZ 环境变量 → /etc/localtime 指向 → UTC±HH:MM。"""
+    tz = (os.environ.get("TZ") or "").strip().lstrip(":")
+    if tz:
+        return tz
+    try:
+        link = os.path.realpath("/etc/localtime")
+        if "zoneinfo/" in link:
+            return link.split("zoneinfo/", 1)[1]
+    except OSError:
+        pass
+    off = datetime.now().astimezone().utcoffset()
+    hours = 0.0 if off is None else off.total_seconds() / 3600.0
+    sign = "+" if hours >= 0 else "-"
+    whole = int(abs(hours))
+    return f"UTC{sign}{whole:02d}:{int(round((abs(hours) - whole) * 60)):02d}"
+
+
+_CN_FONT_HINTS = ("noto sans cjk", "noto serif cjk", "source han", "wenquanyi", "wqy",
+                  "pingfang", "hiragino sans gb", "stheiti", "simsun", "simhei",
+                  "microsoft yahei")
+
+
+def _posix_cn_fonts() -> list[str]:
+    """装了中文字体 = 中国用户特征。有 fc-list 就用，没有就翻常见字体目录。"""
+    try:
+        out = subprocess.run(["fc-list", ":", "family"], capture_output=True,
+                             timeout=8).stdout
+        text = out.decode("utf-8", errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        text = ""
+    if text.strip():
+        names = {n.strip() for line in text.splitlines()
+                 for n in line.split(",") if n.strip()}
+        return sorted(n for n in names if any(h in n.lower() for h in _CN_FONT_HINTS))
+    hits: list[str] = []
+    for d in ("/System/Library/Fonts", "/Library/Fonts",
+              str(Path.home() / "Library" / "Fonts"),
+              "/usr/share/fonts", "/usr/local/share/fonts"):
+        root = Path(d)
+        if not root.exists():
+            continue
+        try:
+            for f in root.rglob("*"):
+                low = f.name.lower().replace(" ", "").replace("-", "")
+                if any(k in low for k in ("pingfang", "hiragino", "notosanscjk",
+                                          "notoserifcjk", "sourcehan", "wqy",
+                                          "simsun", "simhei", "yahei")):
+                    hits.append(f.name)
+                    if len(hits) >= 5:
+                        return sorted(set(hits))
+        except OSError:
+            continue
+    return sorted(set(hits))
+
+
+def _read_fingerprint_posix() -> dict[str, Any]:
+    """macOS / Linux：env + /etc/localtime + fc-list，不调任何 Windows 命令。"""
+    tz_id = _posix_tz_id()
+    raw_lang = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES")
+                or os.environ.get("LANG") or "").strip()
+    locale_name = raw_lang.split(".")[0].replace("_", "-")
+    fp = {
+        "tz_id": tz_id,
+        "locale": locale_name,
+        "lang": "",
+        "ui_culture": "",
+        "cn_fonts": _posix_cn_fonts(),
+    }
+    fp["ok"] = bool(tz_id) and local_offset_hours() is not None
+    if not fp["ok"]:
+        fp["error"] = "读不到系统时区（TZ 与 /etc/localtime 都不可用）"
+    return fp
+
+
 def read_fingerprint() -> dict[str, Any]:
+    if not IS_WINDOWS:
+        return _read_fingerprint_posix()
     tz_id = _run(["tzutil", "/g"])
     locale_name = _reg(r"Control Panel\International", "LocaleName")
     locale_lang = _reg(r"Control Panel\International", "sLanguage")
@@ -165,10 +258,37 @@ def read_fingerprint() -> dict[str, Any]:
     return fp
 
 
+def _tz_id_for_platform(pair: tuple[str, str]) -> str:
+    """CC_TZ 的 (Windows 时区 ID, IANA 时区)：按当前平台取对的那一个。"""
+    return pair[0] if IS_WINDOWS else pair[1]
+
+
+_UTC_LABEL = re.compile(r"^UTC([+-])(\d{1,2}):?(\d{2})?$")
+
+
+def _offset_from_utc_label(tz_id: str) -> float | None:
+    m = _UTC_LABEL.match((tz_id or "").strip())
+    if not m:
+        return None
+    sign = -1.0 if m.group(1) == "-" else 1.0
+    return sign * (int(m.group(2)) + int(m.group(3) or 0) / 60.0)
+
+
 def _tz_offset_hours(tz_id: str) -> float | None:
-    """用 PowerShell 查时区当前 UTC 偏移。"""
+    """查时区当前 UTC 偏移：Windows 走 PowerShell，其它平台走 zoneinfo。"""
     if not tz_id:
         return None
+    if not IS_WINDOWS:
+        manual = _offset_from_utc_label(tz_id)
+        if manual is not None:
+            return manual
+        try:
+            from zoneinfo import ZoneInfo
+
+            off = datetime.now(ZoneInfo(tz_id)).utcoffset()
+        except Exception:  # noqa: BLE001  # 没有 tzdata 就退回本机偏移
+            return local_offset_hours()
+        return None if off is None else round(off.total_seconds() / 3600, 1)
     # 不能直接 %r：那是 Python 的转义规则（\'），PowerShell 单引号串里
     # 只认双写（''）。带引号的时区名会拼出一条能执行任意命令的脚本。
     lit = "'" + str(tz_id).replace("'", "''") + "'"
@@ -218,7 +338,7 @@ def score(fp: dict[str, Any], exit_cc: str = "") -> dict[str, Any]:
     if exit_cc and off is not None:
         want = CC_TZ.get(exit_cc)
         if want:
-            expected_off = _tz_offset_hours(want[0])
+            expected_off = _tz_offset_hours(_tz_id_for_platform(want))
             if expected_off is not None and abs(expected_off - off) >= 1:
                 hits.append({"score": 0, "item": f"出口在 {exit_cc}，但系统时区偏移 {off:+.0f}h 与当地不符",
                              "fix": "点「一键对齐」把时区切到出口国家"})
@@ -260,7 +380,24 @@ def _save_backup(old_tz: str) -> None:
 
 
 def current_tz() -> str:
+    if not IS_WINDOWS:
+        return _posix_tz_id()
     return _run(["tzutil", "/g"])
+
+
+def is_admin() -> bool:
+    """当前进程是不是提权跑的：Windows 查 token，POSIX 看 euid。"""
+    if not IS_WINDOWS:
+        try:
+            return os.geteuid() == 0
+        except AttributeError:
+            return False
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def set_timezone_for_ex(cc: str) -> tuple[bool, str, bool]:
@@ -270,13 +407,12 @@ def set_timezone_for_ex(cc: str) -> tuple[bool, str, bool]:
         return True, msg, False
     # 失败原因只有两种：没有映射 / 权限不够。tzutil 在非提权下会静默失败，
     # 所以「切换后读到的值没变」基本就是权限问题，除非本来就是映射缺失。
+    if not IS_WINDOWS:
+        # 这个系统上根本不做系统时区切换，别拿「以管理员重试」误导人
+        return False, msg, False
     need = "没有" not in msg and "读不到当前时区" not in msg
     if need:
-        try:
-            from .netguard import is_admin
-            need = not bool(is_admin())
-        except Exception:  # noqa: BLE001
-            need = True
+        need = not is_admin()
     return False, msg, need
 
 
@@ -285,6 +421,10 @@ def set_timezone_for(cc: str) -> tuple[bool, str]:
     cc = (cc or "").upper()
     if cc not in CC_TZ:
         return False, f"没有 {cc} 的时区映射"
+    if not IS_WINDOWS:
+        # macOS / Linux 改系统时区要 root，各发行版做法还不一样。这里不动系统，
+        # 让用户用启动脚本里的 TZ（只影响 AI 进程）—— 比偷偷改全局安全得多。
+        return False, "这个系统上不改系统时区；用启动脚本里的 TZ，或在系统设置里手动改"
     tz_id, _ = CC_TZ[cc]
     old = current_tz()
     if not old:
@@ -350,6 +490,21 @@ goto :eof
 """
 
 
+TEMPLATE_SH = """#!/bin/sh
+# ===== 由 Moor 生成：只对本次会话生效，不改系统设置 =====
+export TZ="{iana}"
+export LANG="en_US.UTF-8"
+export LC_ALL="en_US.UTF-8"
+export LANGUAGE="en_US"
+export HTTPS_PROXY="http://127.0.0.1:{port}"
+export HTTP_PROXY="http://127.0.0.1:{port}"
+export ALL_PROXY="http://127.0.0.1:{port}"
+export NO_PROXY="127.0.0.1,localhost,::1"
+{extra}
+exec {exe} "$@"
+"""
+
+
 LAUNCH_TOOLS = {"claude": "claude", "codex": "codex"}
 
 
@@ -374,17 +529,28 @@ def make_launcher(cc: str, tool: str = "claude", local_port: int = 7891) -> tupl
     iana = CC_TZ[cc][1]
     LAUNCH_DIR.mkdir(parents=True, exist_ok=True)
     exe = LAUNCH_TOOLS[tool]
-    name = {"claude": "claude-safe.cmd", "codex": "codex-safe.cmd"}[tool]
-    path = LAUNCH_DIR / name
-    extra = ""
-    if tool == "claude":
-        extra = ('rem 用官方端点最稳；用第三方中转时 Claude Code 会把时区写进 system prompt\n'
-                 'if not defined ANTHROPIC_BASE_URL set "ANTHROPIC_BASE_URL=https://api.anthropic.com"')
-    body = TEMPLATE.format(iana=iana, extra=extra, exe=exe, port=port)
+    stem = {"claude": "claude-safe", "codex": "codex-safe"}[tool]
+    if IS_WINDOWS:
+        path = LAUNCH_DIR / (stem + ".cmd")
+        extra = ""
+        if tool == "claude":
+            extra = ('rem 用官方端点最稳；用第三方中转时 Claude Code 会把时区写进 system prompt\n'
+                     'if not defined ANTHROPIC_BASE_URL set "ANTHROPIC_BASE_URL=https://api.anthropic.com"')
+        body = TEMPLATE.format(iana=iana, extra=extra, exe=exe, port=port)
+        # 用 write_bytes 而不是 write_text：write_text 在 Windows 上会把 \n 再转一次
+        # os.linesep，拼上这里手动加的 \r\n 就变成 \r\r\n，cmd 解析时行尾多一个 CR。
+        data = body.replace("\n", "\r\n").encode("utf-8")
+    else:
+        path = LAUNCH_DIR / (stem + ".sh")
+        extra = ""
+        if tool == "claude":
+            extra = ('# 用官方端点最稳；用第三方中转时 Claude Code 会把时区写进 system prompt\n'
+                     '[ -n "$ANTHROPIC_BASE_URL" ] || export ANTHROPIC_BASE_URL="https://api.anthropic.com"')
+        data = TEMPLATE_SH.format(iana=iana, extra=extra, exe=exe, port=port).encode("utf-8")
     tmp = path.with_name(path.name + ".tmp")
-    # 用 write_bytes 而不是 write_text：write_text 在 Windows 上会把 \n 再转一次
-    # os.linesep，拼上这里手动加的 \r\n 就变成 \r\r\n，cmd 解析时行尾多一个 CR。
-    tmp.write_bytes(body.replace("\n", "\r\n").encode("utf-8"))
+    tmp.write_bytes(data)
+    if not IS_WINDOWS:
+        tmp.chmod(0o755)
     tmp.replace(path)
     return True, str(path)
 
@@ -396,5 +562,7 @@ def inspect(exit_cc: str = "") -> dict[str, Any]:
     sc["recommended"] = RECOMMENDED
     sc["utc8_warning"] = exit_cc in UTC8_CC
     sc["tz_map"] = {cc: CC_TZ[cc][0] for cc in CC_TZ}
-    sc["launchers"] = sorted(p.name for p in LAUNCH_DIR.glob("*.cmd")) if LAUNCH_DIR.exists() else []
+    names = {p.name for suf in ("*.cmd", "*.sh")
+             for p in LAUNCH_DIR.glob(suf)} if LAUNCH_DIR.exists() else set()
+    sc["launchers"] = sorted(names)
     return sc

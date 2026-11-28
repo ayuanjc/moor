@@ -54,6 +54,7 @@ def blank(pid: str, service: str = "openai", name: str = "") -> dict[str, Any]:
         "enabled": True,
         "locked_ip": "",
         "locked_at": None,
+        "service_locks": {},
         "bind_group": bind_group(pid),
         "bind_node": "",
         "ip_pool": [],
@@ -81,6 +82,16 @@ def validate(p: dict[str, Any]) -> tuple[bool, str]:
     ip = str(p.get("locked_ip") or "")
     if ip and not _ip_ok(ip):
         return False, f"locked_ip 不是合法 IP：{ip}"
+    locks = p.get("service_locks", {})
+    if locks and not isinstance(locks, dict):
+        return False, "service_locks 必须是 {服务名: IP} 的对象"
+    if isinstance(locks, dict):
+        for name, addr in locks.items():
+            if str(name) not in SERVICES:
+                return False, f"service_locks 里的 {name} 不是已知服务（{', '.join(SERVICES)}）"
+            addr = str(addr or "")
+            if addr and not _ip_ok(addr):
+                return False, f"service_locks[{name}] 不是合法 IP：{addr}"
     return True, ""
 
 
@@ -156,6 +167,59 @@ def upsert(db: dict[str, Any], patch: dict[str, Any]) -> tuple[bool, str, dict[s
     return True, "", cur
 
 
+# ——— 本地端口 ———
+
+def _port_ok(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1024 <= value <= 65535
+
+
+def port_plan(profiles: list, base: int, reserved: Any = ()) -> dict[str, int]:
+    """每个档案一个固定的本地端口：{档案 id: 端口}，0 = 发不出端口。
+
+    端口是用户填进工具里的东西（HTTPS_PROXY），一旦发出去就不能再动：
+    - 档案上已经存了合法、不冲突的 ``port`` 就原样保留；
+    - 其余按档案顺序补「base 起最小的空闲端口」；
+    - 停用的档案、池子暂时为空的档案也占着自己的端口 —— 以前按「建出了组的档案」
+      重新编号，前面一个档案停用，后面所有档案的端口都会错一格，用户的工具就悄悄
+      连到了别的账号的出口上。
+    reserved 是不能占的端口（混合端口、控制端口、界面端口）。
+    """
+    taken = {int(x) for x in reserved if _port_ok(x)}
+    plan: dict[str, int] = {}
+    for p in profiles or []:
+        pid = str(p.get("id") or "")
+        port = p.get("port")
+        if pid and pid not in plan and _port_ok(port) and port not in taken:
+            plan[pid] = int(port)
+            taken.add(int(port))
+    nxt = int(base)
+    for p in profiles or []:
+        pid = str(p.get("id") or "")
+        if not pid or pid in plan:
+            continue
+        while nxt in taken and nxt <= 65535:
+            nxt += 1
+        if not _port_ok(nxt):
+            plan[pid] = 0
+            continue
+        plan[pid] = nxt
+        taken.add(nxt)
+    return plan
+
+
+def ensure_ports(db: dict[str, Any], base: int, reserved: Any = ()) -> bool:
+    """把 port_plan 的结果写回档案（调用方负责 save）。返回是否有改动。"""
+    profiles = db.get("profiles") or []
+    plan = port_plan(profiles, base, reserved)
+    changed = False
+    for p in profiles:
+        want = plan.get(str(p.get("id") or ""), 0)
+        if want and p.get("port") != want:
+            p["port"] = want
+            changed = True
+    return changed
+
+
 def remove(db: dict[str, Any], pid: str) -> tuple[bool, str]:
     before = len(db.get("profiles") or [])
     db["profiles"] = [p for p in db.get("profiles") or [] if str(p.get("id")) != str(pid)]
@@ -193,6 +257,70 @@ def unlock(p: dict[str, Any], reason: str = "") -> tuple[bool, str]:
     p["locked_at"] = None
     p["bind_node"] = ""
     p["ip_pool"] = []
+    return True, ""
+
+
+def service_locks(p: dict[str, Any]) -> dict[str, str]:
+    """档案上的「按服务分锁」。空/坏值一律当没有 —— 配置生成那边靠这个判断要不要拆组。"""
+    locks = p.get("service_locks")
+    if not isinstance(locks, dict):
+        return {}
+    return {str(k): str(v) for k, v in locks.items() if str(v or "")}
+
+
+def service_lock(p: dict[str, Any], service: str) -> str:
+    return service_locks(p).get(str(service or ""), "")
+
+
+def set_service_lock(p: dict[str, Any], service: str, ip: str,
+                     ts: int | None = None) -> tuple[bool, str]:
+    """把**某一个服务**单独锚到另一个出口，其余服务仍走主锁。
+
+    这是「一个账号里的 Claude 和 ChatGPT 想走不同出口」的解法：不改主锁，
+    只在同一个 listener 端口上按域名分流（见 configgen 的 AND + IN-PORT 规则）。
+    """
+    svc = str(service or "")
+    if svc not in SERVICES:
+        return False, f"service 必须是 {', '.join(SERVICES)} 之一"
+    ip = str(ip or p.get("last_exit_ip") or "")
+    if not _ip_ok(ip):
+        return False, "要先知道出口 IP 才能锁：先重建出口画像，或在有流量的情况下等一轮探测"
+    locks = p.get("service_locks")
+    if not isinstance(locks, dict):
+        locks = p["service_locks"] = {}
+    old = str(locks.get(svc) or "")
+    if old and old != ip:
+        return False, (f"{SERVICE_LABEL.get(svc, svc)} 已经单独锁在 {old}，"
+                       f"要改请先解除这一项")
+    locks[svc] = ip
+    if str(p.get("locked_ip") or "") == ip:
+        log.info("档案 %s 的 %s 分锁到 %s（与主锁同一个出口，等于没拆）",
+                 p.get("id"), svc, ip)
+    else:
+        log.info("档案 %s 的 %s 单独锁到 %s（主锁 %s）", p.get("id"), svc, ip,
+                 p.get("locked_ip") or "未锁")
+    return True, ""
+
+
+def clear_service_lock(p: dict[str, Any], service: str,
+                       reason: str = "") -> tuple[bool, str]:
+    """解除单个服务的分锁。主锁一个字都不动，其余分锁也不动。"""
+    svc = str(service or "")
+    if svc not in SERVICES:
+        return False, f"service 必须是 {', '.join(SERVICES)} 之一"
+    locks = p.get("service_locks")
+    ip = str(locks.get(svc) or "") if isinstance(locks, dict) else ""
+    if not ip:
+        return False, f"{SERVICE_LABEL.get(svc, svc)} 没有单独锁定"
+    locks.pop(svc, None)
+    if not locks:
+        p["service_locks"] = {}
+    log.warning("档案 %s 解除 %s 分锁：%s（%s）", p.get("id"), svc, ip,
+                reason or "用户操作")
+    log_w = p.setdefault("drift_log", [])
+    log_w.append({"ts": int(time.time()), "from": ip, "to": "", "node": "",
+                  "why": "解除分锁 " + svc + "：" + (reason or "用户操作")})
+    del log_w[:-DRIFT_KEEP]
     return True, ""
 
 

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from moor import aiaccounts, ai_exitmap, settings as settings_mod
+from moor import aiaccounts, ai_exitmap, purity, settings as settings_mod
 from moor.app import App
 
 EXITMAP = {
@@ -37,6 +38,9 @@ class StateDoc(unittest.TestCase):
             mock.patch.object(settings_mod, "SETTINGS", root / "settings.json"),
             mock.patch.object(ai_exitmap, "EXITMAP", root / "exitmap.json"),
             mock.patch.object(aiaccounts, "ACCOUNTS", root / "accounts.json"),
+            mock.patch.object(purity, "CACHE", root / "purity.json"),
+            # 开机自启会读真实 HKCU：测试里禁掉后端，免得客户端设置影响断言
+            mock.patch.dict(os.environ, {"MOOR_NO_AUTOSTART": "1"}),
         ]
         for p in self.patches:
             p.start()
@@ -52,7 +56,8 @@ class StateDoc(unittest.TestCase):
 
     def test_shape(self):
         st = self.app.state_view()
-        for key in ("version", "sticky", "view", "kernel", "exit", "exitmap", "pools", "profiles", "settings"):
+        for key in ("version", "sticky", "view", "kernel", "exit", "exitmap", "pools", "profiles",
+                    "settings", "autostart"):
             self.assertIn(key, st)
         self.assertFalse(st["kernel"]["running"])
 
@@ -64,10 +69,12 @@ class StateDoc(unittest.TestCase):
         self.assertEqual(claude["bind_node"], "SG-1")
         self.assertEqual(claude["group"], "AI-claude")
 
-    def test_unlocked_profile_has_no_pool(self):
+    def test_unlocked_profile_pool_is_all_nodes(self):
+        """未锁定档案在配置里拿到全部节点（configgen._profile_groups），状态页同口径。"""
         st = self.app.state_view()
         gpt = [p for p in st["profiles"] if p["id"] == "gpt"][0]
-        self.assertEqual(gpt["pool"], 0)
+        self.assertEqual(gpt["pool"], 3)
+        self.assertEqual(gpt["pool_kept"], 3)   # 没有纯净度记录 = 未知放行
         self.assertEqual(gpt["loc"], "")
 
     def test_ports_follow_order(self):

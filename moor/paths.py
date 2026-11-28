@@ -1,7 +1,9 @@
 """集中管理运行时路径。
 
 Moor 的目录约定与绿色软件一致：程序在哪，data 就在哪。
-data 不可写时回退到 LOCALAPPDATA，并把原因带到界面上，
+data 不可写时回退到用户数据目录（Windows %LOCALAPPDATA%\\Moor、macOS
+~/Library/Application Support/Moor、其它 $XDG_DATA_HOME/moor 或
+~/.local/share/moor，见 app_data_dir），并把原因带到界面上，
 否则用户会看到「一切正常，但什么都没存下来」。
 """
 from __future__ import annotations
@@ -9,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 if getattr(sys, "frozen", False):  # PyInstaller
@@ -22,7 +25,39 @@ ROOT = APP_ROOT
 BIN = ROOT / "bin"
 UI = ROOT / "ui"
 
-APPDATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Moor"
+IS_WINDOWS = os.name == "nt"
+
+
+def app_data_dir(platform: str = sys.platform,
+                 env: Mapping[str, str] | None = None,
+                 home: Path | None = None) -> Path:
+    r"""跨平台的应用数据目录（data 不可写时的回退位置）。
+
+    绿色软件优先用程序目录下的 data/，只有那里写不进才回退到这里，
+    所以这里必须挑一个「删了程序也还在、且符合平台惯例」的位置：
+      · Windows：%LOCALAPPDATA%\Moor（没有就用 ~\Moor）
+      · macOS：~/Library/Application Support/Moor
+      · 其它（Linux/BSD）：$XDG_DATA_HOME/moor，缺省 ~/.local/share/moor
+    """
+    env = os.environ if env is None else env
+    home = Path.home() if home is None else Path(home)
+    if platform.startswith("win"):
+        base = str(env.get("LOCALAPPDATA") or "").strip()
+        return (Path(base) if base else home) / "Moor"
+    if platform == "darwin":
+        return home / "Library" / "Application Support" / "Moor"
+    xdg = str(env.get("XDG_DATA_HOME") or "").strip()
+    # XDG 规范要求绝对路径；相对值当没设，否则目录会跟着 cwd 漂
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else home / ".local" / "share"
+    return base / "moor"
+
+
+def kernel_exe_name(platform: str = sys.platform) -> str:
+    """内核文件名：Windows 带 .exe，其余平台没有后缀。"""
+    return "mihomo.exe" if platform.startswith("win") else "mihomo"
+
+
+APPDATA_DIR = app_data_dir()
 
 _PRIMARY_DATA = ROOT / "data"
 
@@ -82,7 +117,7 @@ if not _write_ok:
 DATA = DATA_DIR
 LOGS = DATA / "logs"
 
-MIHOMO = BIN / "mihomo.exe"
+MIHOMO = BIN / kernel_exe_name()
 GEOIP = BIN / "GeoIP.dat"
 GEOSITE = BIN / "GeoSite.dat"
 MMDB = BIN / "country.mmdb"
@@ -97,6 +132,7 @@ LOCK_FILE = DATA / "app.lock"
 EXITMAP = DATA / "exitmap.json"
 ACCOUNTS = DATA / "accounts.json"
 PROBE_CACHE = DATA / "probe_cache.json"
+PURITY = DATA / "purity.json"
 
 
 def ensure_dirs() -> list[str]:
@@ -132,7 +168,9 @@ def find_kernel(override: str = "") -> Path:
         cand = Path(override)
         if cand.is_file():
             return cand
-    for cand in (MIHOMO, BIN / "mihomo", ROOT / "mihomo.exe"):
+    # 两个平台的两种名字都试：绿色包里偶尔会被改名/换平台拷贝过来
+    for cand in (MIHOMO, BIN / "mihomo", BIN / "mihomo.exe",
+                 ROOT / "mihomo.exe", ROOT / "mihomo"):
         if cand.is_file():
             return cand
     import shutil
@@ -144,7 +182,8 @@ def find_kernel(override: str = "") -> Path:
 __all__ = [
     "ROOT", "BIN", "UI", "DATA", "LOGS", "MIHOMO", "GEOIP", "GEOSITE", "MMDB",
     "CONFIG", "SUB_CACHE", "SETTINGS", "KERNEL_LOG", "APP_LOG", "LOCK_FILE",
-    "EXITMAP", "ACCOUNTS", "PROBE_CACHE", "APPDATA_DIR",
+    "EXITMAP", "ACCOUNTS", "PROBE_CACHE", "PURITY", "APPDATA_DIR",
     "ensure_dirs", "kernel_workdir_args", "fallback_state", "find_kernel",
-    "FALLBACK_ACTIVE", "DATA_DIR_REASON",
+    "FALLBACK_ACTIVE", "DATA_DIR_REASON", "IS_WINDOWS",
+    "app_data_dir", "kernel_exe_name",
 ]

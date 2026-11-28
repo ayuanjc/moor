@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
+from urllib.parse import urlsplit
 
 import requests
 import yaml
@@ -200,6 +201,65 @@ def fetch_and_parse(url: str, ua: str = "clash.meta", timeout: int = 25) -> tupl
     raise SubscriptionError("三种 UA 都拿不到可用订阅 —— " + str(last))
 
 
+def clean_urls(urls) -> list:
+    """去空、去首尾空白、去重（保序）。订阅地址里可能带 token，只做字符串比较。"""
+    out: list = []
+    for item in urls or ():
+        text = str(item or "").strip()
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def safe_host(url: str) -> str:
+    """只回主机名，不带路径与 token —— 日志、通知里出现的是它。"""
+    try:
+        return urlsplit(str(url or "")).hostname or ""
+    except ValueError:
+        return ""
+
+
+def _complain(cands: list, errors: list) -> str:
+    parts = []
+    for i, (url, msg) in enumerate(errors):
+        who = "主订阅" if i == 0 else "备用 " + str(i)
+        host = safe_host(url)
+        parts.append(who + ("（" + host + "）" if host else "") + "：" + str(msg)[:60])
+    head = "两条以上的订阅都不通" if len(cands) > 1 else "订阅不可用"
+    return head + " —— " + "；".join(parts)
+
+
+def try_sources(urls, ua: str = "clash.meta", timeout: int = 25, fetch_one=None) -> tuple:
+    """按「主 → 备用」的顺序挨个拉，返回 (订阅, 命中的地址, 失败清单)。
+
+    fetch_one 可注入（测试用零网络），默认走 import_url。
+    全部失败才抛 SubscriptionError，消息里逐条写清原因 —— 用户要能区分
+    「主订阅到期」和「备用链接也死了」，而不是只看到一句「订阅失败」。
+
+    注意：只有成功的那一条会写 SUB_CACHE，失败不会毁掉手上还能用的配置。
+    """
+    cands = clean_urls(urls)
+    if not cands:
+        raise SubscriptionError("订阅地址是空的")
+    fetch_one = fetch_one or (lambda u: import_url(u, ua, timeout))
+    errors: list = []
+    for idx, url in enumerate(cands):
+        try:
+            sub = fetch_one(url)
+        except SubscriptionError as e:
+            errors.append((url, str(e)))
+        except Exception as e:  # noqa: BLE001
+            errors.append((url, "下载失败：" + str(e)))
+        else:
+            if errors:
+                log.info("订阅由第 %d 条提供（前面 %d 条不可用）：%s",
+                         idx + 1, len(errors), safe_host(url) or "本机")
+            return sub, url, errors
+        log.warning("订阅不可用（%s）：%s", safe_host(url) or ("第 %d 条" % (idx + 1)),
+                    errors[-1][1][:80])
+    raise SubscriptionError(_complain(cands, errors))
+
+
 def load_cache() -> dict:
     try:
         with open(SUB_CACHE, "r", encoding="utf-8") as f:
@@ -230,5 +290,6 @@ def import_url(url: str, ua: str = "clash.meta", timeout: int = 25) -> dict:
 __all__ = [
     "SubscriptionError", "is_info_node", "parse", "normalize", "strip_decoration",
     "fetch", "fetch_and_parse", "load_cache", "save_cache", "import_url",
+    "clean_urls", "safe_host", "try_sources",
     "UA_CANDIDATES",
 ]

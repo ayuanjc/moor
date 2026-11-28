@@ -14,6 +14,20 @@ const SERVICES = {
 };
 const SERVICE_KEYS = ['anthropic', 'openai', 'google-gemini', 'xai', 'perplexity', 'cursor'];
 
+/* Grok 与 Cursor 的品牌色是近黑（#1D1D1F），暗色下压在深色卡片上几乎看不见。
+   主题是 dark（或 auto 且系统是深色）时换成近白，其余服务色不动。 */
+const DARK_INK = '#1D1D1F';
+const LIGHT_INK = '#F2F2F5';
+function isDark() {
+  const t = document.documentElement.getAttribute('data-theme') || 'auto';
+  if (t === 'dark') return true;
+  if (t === 'light') return false;
+  return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+function svcHue(hue) {
+  return (isDark() && String(hue).toUpperCase() === DARK_INK) ? LIGHT_INK : hue;
+}
+
 /* 探测六态。文案即结论，别让用户去猜色块什么意思。 */
 const PROBE = {
   ok:             ['可用', 'ok'],
@@ -26,25 +40,33 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.2.0',
+  sticky: true, view: 'simple', version: '0.3.0',
   kernel: { running: false, port: 17891, ui_port: 7900 },
-  sub: { url: '', ua: 'clash.meta', nodes: 0 },
+  sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
   exitmap: { exists: true, built_at: Math.floor(Date.now() / 1000) - 7300, exits: 12, nodes_ok: 55, failed: 0, v6_nodes: 4, stale: false },
   pools: [
-    { ip: '203.0.113.7', loc: 'SG', count: 3, nodes: ['新加坡2 | 高速专线', 'AWS新加坡05', '日本07'] },
-    { ip: '203.0.113.88', loc: 'JP', count: 7, nodes: ['东京01', '大阪02'] },
+    { ip: '203.0.113.7', loc: 'SG', count: 3, nodes: ['新加坡2 | 高速专线', 'AWS新加坡05', '日本07'],
+      purity: { known: true, score: 88, grade: '极洁净', ok: true } },
+    { ip: '203.0.113.88', loc: 'JP', count: 7, nodes: ['东京01', '大阪02'],
+      purity: { known: false, score: null, grade: '', ok: true } },
   ],
+  purity: { scored: 1, avg: 88, floor: 60, below: 0, unknown: 1, exits: 2,
+    measured_at: Math.floor(Date.now() / 1000) - 600, age_s: 600,
+    measuring: false, progress: { done: 0, total: 0, ip: '' }, last: {} },
   profiles: [
     { id: 'claude-main', name: 'Claude 主号', service: 'anthropic', locked_ip: '203.0.113.7', loc: 'SG',
-      pool: 3, bind_node: '新加坡2 | 高速专线', drift_30d: 2, port: 17891,
+      pool: 3, pool_kept: 3, bind_node: '新加坡2 | 高速专线', drift_30d: 2, port: 17891,
+      service_locks: { openai: '203.0.113.88' }, service_pools: { openai: 7 },
+      pool_gate: { floor: 60, dropped: [], unknown: 0, emptied: false },
       probe: { anthropic: { state: 'ok' } },
       consist: { score: 74, items: [
         { key: 'tz', level: 'warn', title: '系统时区与出口国差 11 小时', action: 'align_tz' },
         { key: 'base_url', level: 'info', title: '上游是官方域名' },
       ] } },
   ],
-  settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891 },
+  settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
+  autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
 };
 
 /* ── 状态 ─────────────────────────────────────────── */
@@ -61,7 +83,196 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
   (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/* 订阅地址里有 token，界面上只露主机名。 */
+function hostOf(u) {
+  try { return new URL(String(u || '')).host || ''; } catch (e) { return ''; }
+}
+
+/* 门槛那行得说清「数据有没有」—— 没有数据时门槛是放行的，不能写成正在生效。 */
+function purityText(pu) {
+  const f = (pu && pu.floor) || 60;
+  if (!pu || !pu.exits) return '低于这个分的出口不进 AI 池';
+  if (pu.measuring) {
+    const p = pu.progress || {};
+    return '正在测纯净度 ' + (p.done || 0) + '/' + (p.total || 0) + (p.ip ? ' · ' + esc(p.ip) : '');
+  }
+  if (!pu.scored) return '还没有纯净度数据 —— 门槛这一轮按放行处理';
+  return '已评分 ' + pu.scored + '/' + pu.exits + ' · ' + pu.below + ' 个低于 ' + f + ' 分' +
+    (pu.unknown ? ' · ' + pu.unknown + ' 个未评分' : '');
+}
+
+/* 一个出口的纯净度：没数据就明说没数据，别拿 0 分唬人。 */
+function scoreText(pv) {
+  if (!pv || !pv.known) return '<span class="dim">未测</span>';
+  return '<span class="score' + (pv.ok ? '' : ' low') + '">' + pv.score + '</span>' +
+    (pv.grade ? ' <span class="dim">' + esc(pv.grade) + '</span>' : '');
+}
+
 /* 节点名里的国旗字符一律不显示：它是机场的营销装饰，不是信息。 */
+/* ── 浏览器自检 ───────────────────────────────────────
+   软件只能管网络出口。浏览器指纹、WebRTC、字体这些在浏览器手里，
+   这里把它们量出来给人看，而不是假装能改。只在本地跑，不上传。 */
+const TZ_OFFSETS = {
+  US: [-10, -9, -8, -7, -6, -5, -4], CA: [-8, -7, -6, -5, -4, -3.5],
+  JP: [9], KR: [9], SG: [8], HK: [8], TW: [8], CN: [8], MY: [8], TH: [7], VN: [7], ID: [7],
+  GB: [0, 1], IE: [0, 1], PT: [0, 1], DE: [1, 2], NL: [1, 2], FR: [1, 2], BE: [1, 2],
+  SE: [1, 2], NO: [1, 2], DK: [1, 2], PL: [1, 2], CZ: [1, 2], AT: [1, 2], CH: [1, 2],
+  IT: [1, 2], ES: [1, 2], FI: [2, 3], TR: [3], AE: [4], IN: [5.5], BR: [-3], ZA: [2],
+  RU: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12], AU: [8, 9.5, 10, 11], NZ: [12, 13],
+};
+let leak = null;   // { at, items:[{k, s, v, note}] }  最后一次自检结果
+function isPrivateIp(ip) {
+  if (!ip) return false;
+  if (ip.indexOf(':') >= 0) return /^f[cd]/i.test(ip) || /^fe80/i.test(ip) || ip === '::1';
+  const p = ip.split('.').map(Number);
+  if (p.length !== 4) return false;
+  return p[0] === 10 || p[0] === 127 || p[0] === 0 ||
+    (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+    (p[0] === 169 && p[1] === 254);
+}
+function hash32(s) {   // FNV-1a：只用来比「同一台机器是否稳定」
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 0x01000193) >>> 0; }
+  return ('00000000' + h.toString(16)).slice(-8);
+}
+function canvasMark() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 60;
+    const x = c.getContext('2d');
+    if (!x) return '';
+    x.textBaseline = 'top';
+    x.font = '16px "Segoe UI", system-ui, sans-serif';
+    x.fillStyle = '#f60'; x.fillRect(10, 8, 120, 26);
+    x.fillStyle = '#069'; x.fillText('Moor 自检 AaBbGg 0123', 12, 12);
+    x.strokeStyle = 'rgba(60,20,120,.7)';
+    x.beginPath(); x.arc(180, 30, 20, 0, Math.PI * 2); x.stroke();
+    return hash32(c.toDataURL());
+  } catch (e) { return ''; }
+}
+function gpuMark() {
+  try {
+    const c = document.createElement('canvas');
+    const g = c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (!g) return '';
+    const d = g.getExtension('WEBGL_debug_renderer_info');
+    return String((d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)) || '');
+  } catch (e) { return ''; }
+}
+function webrtcIps(ms) {
+  return new Promise((done) => {
+    const out = [];
+    let pc = null, t = null;
+    const fin = () => { clearTimeout(t); try { if (pc) pc.close(); } catch (e) {} done(out); };
+    try {
+      pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
+    } catch (e) { done(out); return; }
+    pc.onicecandidate = (ev) => {
+      const cand = ev && ev.candidate && ev.candidate.candidate;
+      if (!cand) { fin(); return; }
+      const m = String(cand).match(/(\d{1,3}(?:\.\d{1,3}){3}|[a-f0-9]{1,4}(?::[a-f0-9]{0,4}){2,7}|[a-z0-9-]+\.local)/i);
+      if (m && out.indexOf(m[1]) < 0) out.push(m[1]);
+    };
+    try {
+      pc.createDataChannel('moor');
+      pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => fin());
+    } catch (e) { fin(); }
+    t = setTimeout(fin, ms || 2600);
+  });
+}
+function utcText(h) {
+  const base = h >= 0 ? '+' : '-';
+  const a = Math.abs(h);
+  const m = Math.round((a - Math.floor(a)) * 60);
+  return 'UTC' + base + Math.floor(a) + (m ? ':' + (m < 10 ? '0' + m : m) : '');
+}
+function dotOf(s) {
+  return '<i class="dot ' + (s === 'ok' ? 'ok' : s === 'warn' ? 'warn' : s === 'bad' ? 'bad' : '') + '"></i> ';
+}
+async function runLeak() {
+  const items = [];
+  const ip = (S && S.exit && S.exit.ip) || '';
+  const loc = (S && S.exit && S.exit.loc) || '';
+  items.push({ k: '出口 IP', s: ip ? 'ok' : 'note',
+    v: ip ? esc(ip) + (loc ? ' · ' + esc(loc) : '') : '还不知道',
+    note: 'Moor 这一侧看到的地址（内核给的）' });
+
+  const cand = await webrtcIps(2600);
+  const pub = cand.filter((x) => /^\d+\.\d+\.\d+\.\d+$/.test(x) && !isPrivateIp(x));
+  const v6pub = cand.filter((x) => x.indexOf(':') >= 0 && !isPrivateIp(x));
+  const priv = cand.filter((x) => isPrivateIp(x) && x.indexOf(':') < 0);
+  const masked = cand.filter((x) => /\.local$/i.test(x));
+  const stray = pub.concat(v6pub).filter((x) => x !== ip);
+  if (stray.length) {
+    items.push({ k: 'WebRTC', s: 'bad', v: '直连暴露了 ' + stray.length + ' 个地址',
+      note: stray.join('、') + ' 绕过代理直连，服务端拿它和出口 IP 一比就知道你换了国家' });
+  } else if (pub.length || v6pub.length) {
+    items.push({ k: 'WebRTC', s: 'ok', v: '候选地址就是出口', note: cand.join('、') });
+  } else if (masked.length) {
+    items.push({ k: 'WebRTC', s: 'ok', v: '网卡地址被混淆成 .local', note: 'Chrome 的 mDNS 混淆，没有露出真实地址' });
+  } else if (priv.length) {
+    items.push({ k: 'WebRTC', s: 'warn', v: '露出局域网地址', note: priv.join('、') + ' 只能定位到你所在的网络，但也算一条线索' });
+  } else {
+    items.push({ k: 'WebRTC', s: 'note', v: '没拿到候选', note: 'WebRTC 被禁用或被策略挡住 —— 对隐私是好事' });
+  }
+
+  const tz = (Intl && Intl.DateTimeFormat && Intl.DateTimeFormat().resolvedOptions().timeZone) || '';
+  const off = -new Date().getTimezoneOffset() / 60;
+  const want = TZ_OFFSETS[String(loc).toUpperCase()] || null;
+  if (!want) {
+    items.push({ k: '时区', s: 'note', v: tz + '（' + utcText(off) + '）',
+      note: loc ? '出口国 ' + esc(loc) + ' 不在内置表里，自己核一下' : '还不知道出口国' });
+  } else if (want.indexOf(off) >= 0) {
+    items.push({ k: '时区', s: 'ok', v: tz + '（' + utcText(off) + '）', note: '与出口国 ' + esc(loc) + ' 一致' });
+  } else {
+    items.push({ k: '时区', s: 'warn', v: tz + '（' + utcText(off) + '）',
+      note: '出口国 ' + esc(loc) + ' 常见 ' + want.map(utcText).join(' / ') + ' —— 差这么多时，服务端比 IP 还先怀疑' });
+  }
+
+  const langs = (navigator && navigator.languages) || [];
+  items.push({ k: '语言', s: 'note', v: esc((navigator && navigator.language) || '?' ) + (langs.length > 1 ? ' · 还有 ' + (langs.length - 1) + ' 个' : ''),
+    note: 'Moor 不动这一项：装语言/UA 伪造扩展反而更容易自相矛盾' });
+  items.push({ k: 'UA / 平台', s: 'note', v: esc((navigator && navigator.platform) || '?'),
+    note: String((navigator && navigator.userAgent) || '').slice(0, 96) });
+
+  const cores = (navigator && navigator.hardwareConcurrency) || 0;
+  const mem = (navigator && navigator.deviceMemory) || 0;
+  const sc = window.screen || {};
+  items.push({ k: '硬件', s: 'note',
+    v: cores + ' 核' + (mem ? ' / ' + mem + ' GB' : '') + ' · ' + (sc.width || 0) + '×' + (sc.height || 0) + ' @' + (window.devicePixelRatio || 1) + 'x',
+    note: '核数、内存、屏幕、像素比拼起来就够认一台机器' });
+
+  const cv = canvasMark();
+  items.push({ k: 'Canvas 指纹', s: 'note', v: cv ? esc(cv) : '取不到',
+    note: cv ? '同一浏览器同一机器稳定，换设备就变 —— 它认得机器，认不得人' : 'Canvas 被禁用' });
+  const gpu = gpuMark();
+  items.push({ k: 'GPU', s: 'note', v: gpu ? esc(String(gpu).slice(0, 60)) : '取不到',
+    note: gpu ? '显卡型号是最稳的指纹之一，比 UA 难改' : 'WebGL 被禁用，这条看不了' });
+  items.push({ k: 'IPv6', s: 'note', v: '浏览器里看不到',
+    note: '走没走 v6 要看出口页的 v6 节点数；v6 直连会绕开 v4 的出口' });
+
+  const warn = items.filter((x) => x.s === 'warn').length;
+  const bad = items.filter((x) => x.s === 'bad').length;
+  return { at: Date.now(), items, warn, bad };
+}
+function leakRows() {
+  const head = row('查一遍', '<button class="btn ghost"' + (busy ? ' disabled style="opacity:.4"' : '') +
+    ' data-act="leak">' + (busy && leak && leak._running ? '<span class="spin"></span>' : '自检') + '</button>',
+    leak ? '上次 ' + ago(Math.floor(leak.at / 1000)) + ' · ' + (leak.bad ? leak.bad + ' 项要处理' : leak.warn ? leak.warn + ' 项不一致' : '没有明显冲突')
+         : '只在浏览器里跑，不上传任何东西');
+  const body = leak ? leak.items.map((it) => row(it.k, dotOf(it.s) + it.v, it.note)).join('') :
+    row('要看什么', '<span class="dim">WebRTC / 时区 / 语言 / 硬件 / Canvas / GPU</span>', '这些都是 Moor 改不了、但服务端会看的');
+  return head + body +
+    row('边界', '<span class="dim">软件管网络出口，管不到浏览器</span>', '细节见仓库 docs/浏览器自检与指纹边界.md');
+}
+function doLeak() {
+  if (busy) return;
+  busy = true;
+  leak = { at: Date.now(), items: [], warn: 0, bad: 0, _running: true };
+  render();
+  runLeak().then((r) => { leak = r; busy = false; render(); })
+    .catch((e) => { busy = false; leak = null; toast('自检没跑完：' + (e.message || e)); render(); });
+}
 function clean(s) {
   return String(s == null ? '' : s)
     .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, '')
@@ -173,18 +384,26 @@ function card(p) {
   const meta = locked
     ? (p.pool > 1 ? '可换 ' + p.pool + ' 个节点' : '没有同出口备选')
     : '换节点就等于换 IP';
+  const gate = p.pool_gate || {};
+  const gated = locked && !gate.emptied && p.pool_kept != null && p.pool_kept < (p.pool || 0)
+    ? (p.pool || 0) - p.pool_kept : 0;
   return '<button class="card" data-act="open" data-id="' + esc(p.id) + '">' +
     '<div class="row1">' +
-      '<span class="badge" style="background:' + hexa(svc.hue, .12) + ';color:' + svc.hue + '">' + esc(svc.glyph) + '</span>' +
+      '<span class="badge" style="background:' + hexa(svcHue(svc.hue), .12) + ';color:' + svcHue(svc.hue) + '">' + esc(svc.glyph) + '</span>' +
       '<span class="nm">' + esc(p.name || p.id) + '</span>' +
       (st.text ? '<span class="st"><i class="dot ' + st.cls + '"></i>' + esc(st.text) + '</span>' : '') +
     '</div>' +
     '<div class="cableRow">' +
+      (p.port ? '<span class="port">:' + esc(p.port) + '</span>' : '') +
       '<span class="cable' + (locked ? '' : ' broken') + (locked && drift ? ' drift warn' : '') + '"></span>' +
       ipChip(p.locked_ip) +
     '</div>' +
     '<div class="meta"><span>' + esc(meta) + '</span><span class="sep">·</span>' +
-      '<span class="' + (drift ? 'hot' : '') + '">' + (drift ? '漂移 ' + p.drift_30d + ' 次 / 30 天' : '没有漂移') + '</span></div>' +
+      '<span class="' + (drift ? 'hot' : '') + '">' + (drift ? '漂移 ' + p.drift_30d + ' 次 / 30 天' : '没有漂移') + '</span>' +
+      (gated ? '<span class="sep">·</span><span class="hot">纯净度挡 ' + gated + ' 个</span>' : '') +
+      (Object.keys(p.service_locks || {}).length
+        ? '<span class="sep">·</span><span class="dim">分锁 ' + Object.keys(p.service_locks).length + ' 个服务</span>'
+        : '') + '</div>' +
   '</button>';
 }
 function proTable(ps) {
@@ -237,6 +456,26 @@ function emptyState() {
     '<div class="acts" style="justify-content:center">' +
       '<button class="btn" data-act="new">新建账号</button></div></div></div>';
 }
+/* 一眼看清「现在从哪儿出去、内核在不在、多久后再查一次」。 */
+function overview() {
+  const ex = (S && S.exit) || {};
+  const k = (S && S.kernel) || {};
+  const next = S && S.next_probe_s;
+  const nextText = next == null ? '' : (next >= 60 ? Math.round(next / 60) + ' 分钟后' : Math.max(0, next) + ' 秒后');
+  return '<div class="overview">' +
+    '<span class="pill"><i class="dot ' + (k.running ? 'ok' : 'bad') + '"></i>' +
+      (k.running ? '内核运行中' : '内核未启动') + '</span>' +
+    '<span class="pill"><span>当前出口</span>' +
+      (ex.ip ? '<b class="mono">' + esc(ex.ip) + '</b>' + (ex.loc ? '<span class="dim">' + esc(ex.loc) + '</span>' : '')
+             : '<span class="dim">还不知道</span>') + '</span>' +
+    (nextText ? '<span class="pill"><span>下次巡检</span><b>' + nextText + '</b></span>' : '') +
+  '</div>';
+}
+function addCard() {
+  return '<button class="card add" data-act="new">' +
+    '<span class="plus" aria-hidden="true">+</span>' +
+    '<b>新建账号</b><span>给另一个 AI 账号系一条缆绳</span></button>';
+}
 function viewAccounts() {
   const ps = (S && S.profiles) || [];
   if (!ps.length) return emptyState();
@@ -244,10 +483,56 @@ function viewAccounts() {
   return '<div class="page">' +
     '<div class="head"><div><h1>账号</h1><p class="say">' + ps.length + ' 个账号 · ' + locked + ' 个已系泊</p></div>' +
     '<div class="aside">' + seg() + '</div></div>' +
-    (view === 'pro' ? proTable(ps) : '<div class="cards">' + ps.map(card).join('') + '</div>') +
-    '<div class="acts"><button class="btn" data-act="new">新建账号</button>' +
+    overview() +
+    (view === 'pro' ? proTable(ps) : '<div class="cards">' + ps.map(card).join('') + addCard() + '</div>') +
+    '<div class="acts">' +
+    (view === 'pro' ? '<button class="btn" data-act="new">新建账号</button>' : '') +
     '<button class="btn ghost" data-act="build">重建出口画像</button></div>' +
   '</div>';
+}
+
+/* 一个账号可以按服务拆出口：同一个本地端口，靠域名规则分流。
+   主锁是「这个账号的默认出口」，分锁只是给它开个例外，不是一个新账号。 */
+function serviceLockGroup(p) {
+  const locks = p.service_locks || {};
+  const poolsOf = p.service_pools || {};
+  const keys = Object.keys(locks).filter((k) => locks[k]);
+  const out = keys.map((k) => row(
+    (SERVICES[k] || {}).label || k,
+    '<span class="mono">' + esc(locks[k]) + '</span>' +
+      (poolsOf[k] == null ? '' : ' <span class="dim">' + poolsOf[k] + ' 个节点</span>') +
+      ' <button class="btn ghost" style="height:26px;font-size:12px" data-act="unlock-svc"' +
+      ' data-id="' + esc(p.id) + '" data-svc="' + esc(k) + '">解除</button>',
+    '这个服务的域名走这个出口，其余流量仍走主出口'));
+  if (!keys.length) {
+    out.push(row('分锁', '<span class="dim">没有 —— 全部流量走上面那个出口</span>',
+      '想让某个服务换一个出口时才会用到'));
+  }
+  if (!p.locked_ip) {
+    out.push(row('加一条', '<span class="dim">先锁主出口，再拆服务</span>'));
+    return group('服务分锁', out.join(''));
+  }
+  const free = Object.keys(SERVICES).filter((k) => k !== 'custom' && !locks[k]);
+  const pools = ((S && S.pools) || []).slice(0, 30);
+  if (!free.length || !pools.length) {
+    out.push(row('加一条', '<span class="dim">' +
+      (!free.length ? '每个服务都单独锁了' : '还没有出口画像') + '</span>'));
+    return group('服务分锁', out.join(''));
+  }
+  out.push(row('加一条',
+    '<span class="pickRow">' +
+      '<select class="field" id="svcPick">' +
+        free.map((k) => '<option value="' + esc(k) + '">' +
+          esc((SERVICES[k] || {}).label || k) + '</option>').join('') +
+      '</select>' +
+      '<select class="field" id="ipPick">' +
+        pools.map((g) => '<option value="' + esc(g.ip) + '">' + esc(g.ip) +
+          ' · ' + esc(g.loc || '—') + ' · ' + g.count + ' 节点</option>').join('') +
+      '</select>' +
+      '<button class="btn ghost" data-act="lock-svc" data-id="' + esc(p.id) + '">锁住</button>' +
+    '</span>',
+    '同一个本地端口，按域名拆到不同出口'));
+  return group('服务分锁', out.join(''));
 }
 
 /* ── 视图：账号详情 ───────────────────────────────── */
@@ -282,9 +567,19 @@ function viewDetail(id) {
       : '') +
     group('出口', [
       row('锁定地址', ipChip(p.locked_ip), '服务端认的是 IP，不是节点名'),
+      row('出口纯净度', (function () {
+        if (!p.locked_ip) return '<span class="dim">—</span>';
+        const g = ((S && S.pools) || []).find((x) => x.ip === p.locked_ip);
+        if (!g) return '<span class="dim">这个出口不在画像里</span>';
+        const gt = p.pool_gate || {};
+        if (gt.emptied) return scoreText(g.purity) + ' <span class="hot">池子被门槛滤空，本轮不生效</span>';
+        return scoreText(g.purity) +
+          (gt.dropped && gt.dropped.length ? ' <span class="dim">挡掉 ' + gt.dropped.length + ' 个节点</span>' : '');
+      })(), '低于门槛的出口不进 AI 池'),
       row('地区', p.locked_ip ? esc(p.loc || '—') : '—'),
       row('绑定节点', p.bind_node ? esc(clean(p.bind_node)) : '<span class="dim">未指定</span>'),
     ].join('')) +
+    serviceLockGroup(p) +
     group('入口', [
       row('本地端口', '<span class="portRow">' + esc(p.port || '—') +
         (p.locked_ip ? ' <button class="copyPill" data-act="copy" data-t="' + esc(p.port) + '">复制</button>' : '') + '</span>',
@@ -307,37 +602,97 @@ function viewDetail(id) {
 /* ── 视图：出口 ───────────────────────────────────── */
 function viewExits() {
   const m = (S && S.exitmap) || {};
+  const pu = (S && S.purity) || {};
   const pools = (S && S.pools) || [];
   const rows = pools.length
     ? pools.map((g) => '<tr>' +
         '<td class="mono">' + esc(g.ip) + (isV6(g.ip) ? ' <span style="color:var(--warn);font-size:10.5px">v6</span>' : '') + '</td>' +
         '<td class="dim">' + esc(g.loc || '—') + '</td>' +
         '<td class="mono ' + (g.count > 1 ? '' : 'dim') + '">' + g.count + '</td>' +
+        '<td>' + scoreText(g.purity) + '</td>' +
         '<td class="dim">' + esc(clean((g.nodes || []).slice(0, 2).join('、'))) + ((g.nodes || []).length > 2 ? ' 等' : '') + '</td></tr>').join('')
-    : '<tr><td colspan="4" class="dim" style="padding:26px 10px">' +
+    : '<tr><td colspan="5" class="dim" style="padding:26px 10px">' +
       ((S && S.sub && S.sub.nodes) ? '还没有画像。点右上角「重建画像」，它会逐个节点测一次出口。' : '还没有节点。先去设置里导入一条订阅。') +
       '</td></tr>';
 
   return '<div class="page">' +
     '<div class="head"><div><h1>出口</h1>' +
       '<p class="say">' + (m.exits || 0) + ' 个不同出口 · ' + (m.nodes_ok || 0) + ' 个节点已测</p></div>' +
-      '<div class="aside"><button class="btn"' + ((S && S.sub && S.sub.nodes) ? '' : ' disabled style="opacity:.4"') +
-        ' data-act="build">重建画像</button></div></div>' +
+      '<div class="aside">' +
+        '<button class="btn ghost"' + (m.exits ? '' : ' disabled style="opacity:.4"') + ' data-act="purity">' +
+          (pu.measuring ? '<span class="spin"></span>' : '测纯净度') + '</button>' +
+        '<button class="btn"' + ((S && S.sub && S.sub.nodes) ? '' : ' disabled style="opacity:.4"') +
+          ' data-act="build">重建画像</button></div></div>' +
     (m.stale && m.exists ? '<div class="hintbar"><i class="dot warn"></i><span>画像建于 ' + ago(m.built_at) + '。订阅换过之后池子会失真，建议重测一遍。</span></div>' : '') +
+    (pu.measuring ? '<div class="hintbar"><i class="dot warn"></i><span>' +
+      '正在量出口纯净度 ' + ((pu.progress && pu.progress.done) || 0) + '/' + ((pu.progress && pu.progress.total) || 0) +
+      '（直连查，不占内核，可以继续用）</span></div>' : '') +
     '<div class="stat">' +
       '<div><b>' + (m.exits || 0) + '</b><span>不同出口</span></div>' +
       '<div><b>' + (m.nodes_ok || 0) + '</b><span>节点已测</span></div>' +
       '<div><b>' + (m.v6_nodes || 0) + '</b><span>IPv6 出口</span></div>' +
-      '<div><b>' + ago(m.built_at) + '</b><span>测绘时间</span></div>' +
+      '<div><b>' + (pu.scored ? (pu.avg == null ? '—' : pu.avg) : '—') + '</b><span>平均纯净度</span></div>' +
+      '<div><b>' + (pu.scored ? pu.below : '—') + '</b><span>低于门槛</span></div>' +
+      '<div><b class="txt">' + ago(m.built_at) + '</b><span>测绘时间</span></div>' +
     '</div>' +
     '<div class="tcard"><table class="table"><thead><tr>' +
-      '<th>出口</th><th>地区</th><th>节点</th><th>共用</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<th>出口</th><th>地区</th><th>节点</th><th>纯净度</th><th>共用</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div class="foot"><span>测绘时 Moor 独占内核，期间不要切节点。</span>' +
-      '<span>IPv6 出口不进 AI 池，地址族变化等同于换国家。</span></div>' +
+      '<span>IPv6 出口不进 AI 池，地址族变化等同于换国家。</span>' +
+      '<span>纯净度来自 ip.net.coffee，直连查，缓存 24 小时。</span></div>' +
   '</div>';
 }
 
 /* ── 视图：设置 ───────────────────────────────────── */
+function autostartRow(au) {
+  const a = au || {};
+  if (!a.supported) {
+    return row('开机自启', '<span class="dim">这个系统上不支持</span>', '只在 Windows 上用当前用户的 Run 项');
+  }
+  const note = a.drift
+    ? '注册表里还是旧路径，下次启动会自动修好（也可以关一次再开）'
+    : (a.enabled ? '开机后静默启动，不弹界面' : '关着 —— 想用的时候自己双击');
+  return row('开机自启',
+    '<button class="switch" role="switch" aria-checked="' + !!a.enabled +
+    '" data-act="toggle" data-k="autostart" aria-label="开机自启"></button>', note);
+}
+
+/* ── 外观 ─────────────────────────────────────────── */
+const THEMES = [['auto', '自动'], ['light', '浅色'], ['dark', '深色']];
+function applyTheme(t) {
+  const v = (t === 'light' || t === 'dark') ? t : 'auto';
+  document.documentElement.setAttribute('data-theme', v);
+  // 记一份在本地：下次打开的第一帧就不会闪白（后端仍是真的来源）
+  try { localStorage.setItem('moor-theme', v); } catch (e) {}
+}
+function themeRow() {
+  const cur = ((S && S.settings && S.settings.theme) || 'auto');
+  return row('外观', '<div class="seg" role="tablist">' + THEMES.map(([v, t]) =>
+    '<button role="tab" data-act="theme" data-v="' + v + '" aria-selected="' + (cur === v) + '">' + t +
+    '</button>').join('') + '</div>', '「自动」跟着系统走');
+}
+
+/* ── 语言 ─────────────────────────────────────────── */
+const LANGS = [['auto', '自动'], ['zh', '中文'], ['en', 'English']];
+let LANG = 'zh';
+function resolveLang(v) {
+  if (v === 'zh') return 'zh';
+  if (v === 'en') return 'en';
+  // auto：跟着浏览器。认不出来就当中文（原文就是中文，退一步不会出错）
+  const nav = (navigator.language || '').toLowerCase();
+  return nav.indexOf('zh') === 0 ? 'zh' : (nav ? 'en' : 'zh');
+}
+function applyLang(v) {
+  LANG = resolveLang(v);
+  document.documentElement.setAttribute('lang', LANG === 'en' ? 'en' : 'zh-CN');
+}
+function langRow() {
+  const cur = ((S && S.settings && S.settings.lang) || 'auto');
+  return row('语言', '<div class="seg" role="tablist">' + LANGS.map(([v, t]) =>
+    '<button role="tab" data-act="lang" data-v="' + v + '" aria-selected="' + (cur === v) + '">' + t +
+    '</button>').join('') + '</div>', '界面文字，数据不动');
+}
+
 function viewSettings() {
   const m = (S && S.exitmap) || {};
   const st = (S && S.settings) || {};
@@ -346,9 +701,12 @@ function viewSettings() {
   const mins = Math.round((st.probe_interval || 600) / 60);
   return '<div class="page">' +
     '<div class="head"><div><h1>设置</h1><p class="say">只有一个原则：能不碰就不碰。</p></div></div>' +
+    group('界面', themeRow() + langRow()) +
     group('订阅', [
       row('节点', (sub.nodes || 0) + ' 个', sub.ua ? '识别方式 ' + esc(sub.ua) : ''),
       row('导入', '<button class="btn ghost" data-act="import">导入 / 更换</button>', 'Clash YAML、base64、分享链接都认'),
+      row('备用订阅', (sub.fallbacks || []).length ? (sub.fallbacks || []).length + ' 条' : '<span class="dim">没有</span>',
+        sub.fallback_used ? '当前在用备用：' + esc(hostOf(sub.used)) : '主订阅拉不动时按顺序顶上'),
       row('出口画像', m.exists ? '建于 ' + ago(m.built_at) : '<span class="dim">还没建</span>'),
     ].join('')) +
     group('内核', [
@@ -360,15 +718,21 @@ function viewSettings() {
       '<div class="grow"><span class="k">出口锁定<small>换节点时只允许换同一出口的节点</small></span>' +
         '<button class="switch" role="switch" aria-checked="' + !!S.sticky + '" data-act="toggle" data-k="sticky" aria-label="出口锁定"></button></div>',
       row('巡检间隔', mins + ' 分钟', '发现漂移的检查周期'),
-      row('出口信誉门槛', (st.purity_floor || 60) + ' 分', '低于这个分的出口不进 AI 池'),
+      row('出口信誉门槛', (st.purity_floor || 60) + ' 分', purityText(S && S.purity)),
       row('漂移提醒', st.drift_alert ? '开' : '关', '出口 IP 变了，立刻告诉你'),
     ].join('')) +
+    group('常驻', [
+      autostartRow(S && S.autostart),
+      row('托盘', '右键图标退出', '无窗口模式：没有控制台，也没有任务栏按钮'),
+    ].join('')) +
+    group('浏览器自检', leakRows()) +
     group('关于', [
-      row('版本', esc((S && S.version) || '0.2.0')),
+      row('版本', esc((S && S.version) || '0.3.0')),
       row('数据', '全部在本机 <span class="v dim">data/</span>'),
       row('遥测', '零'),
     ].join('')) +
-    '<div class="foot"><a href="https://github.com/ayuanjc/moor">源码</a><a href="PRIVACY.md">隐私</a><span>MIT</span></div>' +
+    '<div class="foot"><a href="https://github.com/ayuanjc/moor">源码</a>' +
+      '<a href="https://github.com/ayuanjc/moor/blob/main/PRIVACY.md">隐私</a><span>MIT</span></div>' +
   '</div>';
 }
 
@@ -385,8 +749,12 @@ function sheetHtml() {
       '<button class="btn ghost" data-act="close-sheet">取消</button></div>';
   }
   if (sheet.kind === 'import') {
+    const fb = (sheet.fallbacks !== undefined ? sheet.fallbacks
+      : ((S && S.sub && S.sub.fallbacks) || []).join('\n'));
     return '<h3>导入订阅</h3><p>粘机场给你的订阅链接。Moor 只在本机保存它，不会上传。</p>' +
       '<input class="field" id="subUrl" placeholder="https://…" value="' + esc(sheet.text || (S && S.sub && S.sub.url) || '') + '">' +
+      '<p class="hint" style="margin:14px 2px 7px">备用订阅（可选）—— 主链接拉不动时依次顶上，每行一条</p>' +
+      '<textarea class="field" id="subFallbacks" rows="3" placeholder="https://…">' + esc(fb) + '</textarea>' +
       '<div class="acts" style="margin-top:18px"><button class="btn" data-act="do-import">' +
       (busy ? '<span class="spin"></span>' : '导入') + '</button>' +
       '<button class="btn ghost" data-act="close-sheet">取消</button></div>';
@@ -403,6 +771,8 @@ function renderSheet() {
   const s = $('#sheet');
   if (!m || !s) return;
   s.innerHTML = sheetHtml();
+  // openSheet() 不走 render()，这里自己补一遍英文
+  if (LANG === 'en' && window.MOOR_I18N) window.MOOR_I18N.translateDom(s, 'en');
   m.classList.toggle('on', !!sheet);
   s.classList.toggle('on', !!sheet);
   if (sheet && sheet.kind === 'new') {
@@ -421,8 +791,14 @@ function closeSheet() { sheet = null; renderSheet(); }
 function viewLoading() {
   return '<div class="page"><div class="head"><div><h1>&nbsp;</h1><p class="say">正在连本机服务…</p></div></div></div>';
 }
+let lastKey = '';   // 上一次画的是哪一页：同一页的轮询重绘不该回到顶部、不该重放入场动画
 function renderMain() {
   const el = $('#main');
+  const key = (S ? 's' : '') + route + '|' + active;
+  const same = key === lastKey;
+  const keepTop = same ? el.scrollTop : 0;
+  // 分锁那两个下拉框：轮询每 4 秒重绘一次，不记住就会被弹回第一项
+  const picks = same ? ['svcPick', 'ipPick'].map((i) => [i, ($('#' + i) || {}).value]) : [];
   let h;
   if (!S) h = viewLoading();
   else if (route === 'detail') h = viewDetail(active);
@@ -430,7 +806,10 @@ function renderMain() {
   else if (route === 'settings') h = viewSettings();
   else h = viewAccounts();
   el.innerHTML = h;
-  el.scrollTop = 0;
+  if (same && el.firstElementChild) el.firstElementChild.classList.add('still');
+  picks.forEach(([i, v]) => { const s = $('#' + i); if (s && v) s.value = v; });
+  el.scrollTop = keepTop;
+  lastKey = key;
   if (sample && !document.getElementById('sampleTag')) {
     const t = document.createElement('div');
     t.id = 'sampleTag'; t.className = 'toast on';
@@ -440,7 +819,13 @@ function renderMain() {
     setTimeout(() => { t.style.opacity = '0'; }, 3200);
   }
 }
-function render() { renderNav(); renderGuard(); renderMain(); renderSheet(); }
+function render() {
+  const ver = $('#ver');
+  if (ver) ver.textContent = 'v' + ((S && S.version) || '');
+  renderNav(); renderGuard(); renderMain(); renderSheet();
+  // 英文界面在最后一步整句替换：中文原文仍是唯一的事实来源（见 ui/i18n.js）
+  if (LANG === 'en' && window.MOOR_I18N) window.MOOR_I18N.translateDom(document.body, 'en');
+}
 
 /* ── 动作 ─────────────────────────────────────────── */
 function go(r) { route = r; if (r !== 'detail') active = ''; render(); }
@@ -457,6 +842,18 @@ function doUnlock(id) {
     title: '解锁 ' + (p.name || p.id),
     text: '解锁之后换节点就会换 IP。服务端会看到一个新的出口。' });
 }
+function doLockSvc(id) {
+  const s = $('#svcPick'), i = $('#ipPick');
+  const service = (s && s.value) || '';
+  const ip = (i && i.value) || '';
+  if (!service || !ip) { toast('先选服务和出口'); return; }
+  const label = (SERVICES[service] || {}).label || service;
+  act(() => post('/api/lock', { id, ip, service }), label + ' 已锁到 ' + ip);
+}
+function doUnlockSvc(id, service) {
+  const label = (SERVICES[service] || {}).label || service;
+  act(() => post('/api/unlock', { id, service, why: '用户解除分锁' }), label + ' 已改回主出口');
+}
 function doBuild() {
   act(() => post('/api/build'), '开始测绘出口…');
 }
@@ -470,6 +867,7 @@ function doDel(id) {
     text: '只删这个账号的系泊记录与端口，订阅和节点都不动。' });
 }
 function doConsist(id) { act(() => post('/api/consist', { id }), '检查完成'); }
+function doPurity() { act(() => post('/api/purity'), '开始测出口纯净度…'); }
 function doFix(id, action) {
   act(() => post('/api/consist/apply', { id, action }), action === 'align_tz' ? '时区已对齐' : '已还原');
 }
@@ -491,12 +889,31 @@ document.addEventListener('click', (e) => {
     view = v; render();
     post('/api/view', { view: v }).catch(() => {});
   }
+  else if (a === 'theme') {
+    const v = el.getAttribute('data-v') || 'auto';
+    applyTheme(v);
+    // 先改手上的那份再重绘：不然分段控件要等后端回包才跟上手指（最多 4 秒）
+    if (S && S.settings) S.settings.theme = v;
+    render();
+    post('/api/theme', { theme: v }).then(() => render()).catch(() => load());
+  }
+  else if (a === 'lang') {
+    const v = el.getAttribute('data-v') || 'auto';
+    applyLang(v);
+    if (S && S.settings) S.settings.lang = v;
+    render();
+    post('/api/lang', { lang: v }).then(() => render()).catch(() => load());
+  }
   else if (a === 'lock')   doLock(id);
   else if (a === 'unlock') doUnlock(id);
+  else if (a === 'lock-svc')   doLockSvc(id);
+  else if (a === 'unlock-svc') doUnlockSvc(id, el.getAttribute('data-svc') || '');
   else if (a === 'build')  doBuild();
   else if (a === 'new')    doNew();
   else if (a === 'del')    doDel(id);
   else if (a === 'consist') doConsist(id || active);
+  else if (a === 'purity')  doPurity();
+  else if (a === 'leak')    doLeak();
   else if (a === 'fix')    doFix(id || active, el.getAttribute('data-a'));
   else if (a === 'import') openSheet({ kind: 'import', text: '' });
   else if (a === 'pick')   { sheet.service = el.getAttribute('data-v'); sheet._focused = true; renderSheet(); }
@@ -512,9 +929,16 @@ document.addEventListener('click', (e) => {
     const u = $('#subUrl');
     const url = (u && u.value || '').trim();
     if (!url) { toast('还没填链接'); return; }
+    const fbEl = $('#subFallbacks');
+    const fallbacks = ((fbEl && fbEl.value) || '').split('\n').map((s) => s.trim()).filter(Boolean);
     busy = true; renderSheet();
-    post('/api/sub', { url })
-      .then((j) => { busy = false; closeSheet(); render(); toast('已导入 ' + ((j.state && j.state.sub.nodes) || '') + ' 个节点'); })
+    post('/api/sub', { url, fallbacks })
+      .then((j) => {
+        busy = false; closeSheet(); render();
+        const s = (j.state && j.state.sub) || {};
+        const n = (s.nodes || '') + ' 个节点';
+        toast(s.fallback_used ? '主订阅不通，已用备用 · ' + n : '已导入 ' + n);
+      })
       .catch((err) => { busy = false; renderSheet(); toast(err.message || '导入失败'); });
   }
   else if (a === 'confirm-yes') {
@@ -533,12 +957,17 @@ document.addEventListener('click', (e) => {
     const k = el.getAttribute('data-k');
     if (k === 'sticky') act(() => post('/api/sticky', { on: !(S && S.sticky) }), S && S.sticky ? '守护已关' : '守护已开');
     else if (k === 'kernel') act(() => post('/api/kernel', { on: !(S && S.kernel && S.kernel.running) }), '正在切换内核…');
+    else if (k === 'autostart') {
+      const on = !(S && S.autostart && S.autostart.enabled);
+      act(() => post('/api/autostart', { on }), on ? '下次开机会自动启动' : '已取消开机自启');
+    }
   }
 });
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && sheet) closeSheet();
-  if (e.key === 'Enter' && sheet) {
+  // 备用订阅是多行文本框：回车是换行，不是提交
+  if (e.key === 'Enter' && sheet && !(e.target && e.target.tagName === 'TEXTAREA')) {
     if (sheet.kind === 'new') { const b = $('[data-act="create"]'); if (b) b.click(); }
     if (sheet.kind === 'import') { const b = $('[data-act="do-import"]'); if (b) b.click(); }
   }
@@ -557,8 +986,12 @@ async function load() {
     if (!S) { S = JSON.parse(JSON.stringify(MOCK)); view = S.view; }
     sample = true;
   }
-  // 弹层开着的时候别重绘主区：会把正在输入的内容抹掉
-  if (sheet) { renderNav(); renderGuard(); } else render();
+  // 外观以服务端为准（localStorage 那份只负责第一帧不闪白）
+  if (S && S.settings && S.settings.theme) applyTheme(S.settings.theme);
+  applyLang((S && S.settings && S.settings.lang) || 'auto');
+  // 弹层开着、或者下拉框正展开时别重绘主区：会把正在输入/选择的内容抹掉
+  const focusTag = (document.activeElement && document.activeElement.tagName) || '';
+  if (sheet || focusTag === 'SELECT') { renderNav(); renderGuard(); } else render();
   const building = !!(S && S.exitmap && S.exitmap.building);
   const every = building ? 1500 : 4000;
   clearTimeout(timer);

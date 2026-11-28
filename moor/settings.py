@@ -27,11 +27,25 @@ DEFAULTS: dict[str, Any] = {
     "kernel_path": "",
     "sub_url": "",
     "sub_ua": "clash.meta",
+    # 备用订阅：主订阅拉不动时按顺序顶上。sub_url 永远是用户填的那条，
+    # 程序不会偷偷把它改成备用地址 —— 主恢复了下一次导入就回主。
+    "sub_fallbacks": [],
+    # 上一次实际生效的地址（只用于展示与诊断，不参与任何判断）。
+    "sub_used": "",
     "main_group": "出口",
     "sticky": True,
     "probe_interval": 600,
+    # 探针 BAD 之后的复查间隔（夹 15–300）。节点在两次巡检之间挂掉时，靠它把
+    # 最坏空窗从「一个 probe_interval」压到 30 秒级。
+    "retry_interval": 30,
     "purity_floor": 60,
     "drift_alert": True,
+    # 开机自启：意图存这里，注册表里是实况。启动时对账（autostart.sync），
+    # 所以用户挪了 exe、或手动删了 Run 项，下一次启动会自动修好或自动清掉。
+    "autostart": False,
+    # 外观：auto 跟系统，light / dark 是用户按下的那个键。
+    "theme": "auto",
+    "lang": "auto",
     "view": "simple",
     "port_base": 17891,
 }
@@ -73,6 +87,29 @@ def _coerce(key: str, value: Any) -> tuple[Any, bool]:
         if value is None:
             return default, True
         return str(value), not isinstance(value, str)
+    if isinstance(default, list):
+        # 只用于 sub_fallbacks：字符串按行切开，非字符串一律丢弃，
+        # 手改坏的 settings.json 不能把地址列表变成别的东西。
+        if value is None:
+            return list(default), True
+        items = value.splitlines() if isinstance(value, str) else value
+        if not isinstance(items, (list, tuple)):
+            return list(default), True
+        out: list[str] = []
+        changed = isinstance(value, str)
+        for item in items:
+            if not isinstance(item, str):
+                changed = True
+                continue
+            text = item.strip()
+            if not text:
+                changed = True
+                continue
+            if text in out:
+                changed = True
+                continue
+            out.append(text)
+        return out, changed
     return value, False
 
 
@@ -140,7 +177,12 @@ class Settings(dict):
             for key, value in kw.items():
                 if key in DEFAULTS:
                     coerced, changed = _coerce(key, value)
-                    if changed and value not in (None, ""):
+                    # 「整理」和「回落」是两件事：列表被去重去空行属于正常整理，
+                    # 只有真被换成默认值（或类型不符）才算坏值。
+                    fell_back = changed and coerced == DEFAULTS[key]
+                    if value not in (None, "") and (
+                        fell_back or (changed and not isinstance(DEFAULTS[key], list))
+                    ):
                         bad.append(key)
                     self[key] = coerced
                 else:

@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import paths
 from .app import VERSION
+from .logger import say
 
 log = logging.getLogger("webui")
 
@@ -23,8 +24,11 @@ _CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
         "script-src 'self' 'unsafe-inline'; img-src 'self' data:; "
         "connect-src 'self'; base-uri 'none'; form-action 'none'")
 _STATIC = {"/": "index.html", "/index.html": "index.html", "/app.css": "app.css",
-           "/app.js": "app.js", "/mark.svg": "mark.svg", "/favicon.ico": ""}
+           "/app.js": "app.js", "/i18n.js": "i18n.js", "/mark.svg": "mark.svg",
+           "/favicon.ico": ""}
 _HOSTS = {"127.0.0.1", "localhost"}
+# 浏览器给跨站请求打的 Sec-Fetch-Site；只有这两个值说明请求来自本界面或用户直接输入
+_SAME_SITE = {"same-origin", "none"}
 
 
 def _flag(value, key: str = "on") -> bool:
@@ -39,6 +43,26 @@ def _flag(value, key: str = "on") -> bool:
         if low in ("0", "false", "off", "no", ""):
             return False
     raise ValueError(key + " 只能是 true/false/1/0/on/off")
+
+
+def _lines(value) -> list:
+    """把前端来的备用订阅收敛成字符串列表：接受数组，也接受换行分隔的文本。"""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.splitlines()
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        raise ValueError("备用订阅只能是数组或文本")
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError("备用订阅里每一项都必须是字符串")
+        text = item.strip()
+        if text:
+            out.append(text)
+    return out
 
 
 def _make_handler(app):
@@ -79,6 +103,29 @@ def _make_handler(app):
         def _host_ok(self) -> bool:
             host = str(self.headers.get("Host") or "").split(":")[0].strip().lower()
             return (not host) or host in _HOSTS
+
+        def _cross_site(self) -> bool:
+            """挡跨站写请求（CSRF）。
+
+            Host 校验挡不住这一类：任何网页都能对 http://127.0.0.1:端口/api/sub 发一个
+            text/plain 的「简单请求」（不触发预检），浏览器照样带 Host: 127.0.0.1。
+            能区分来源的只有浏览器自动加、网页改不了的 Origin / Sec-Fetch-Site。
+            curl、脚本不带这两个头，照常放行 —— 文档里的 curl -X POST /api/quit 不受影响。
+            """
+            site = str(self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if site and site not in _SAME_SITE:
+                return True
+            origin = str(self.headers.get("Origin") or "").strip()
+            if not origin:
+                return False
+            try:
+                u = urlparse(origin)
+                port = u.port or (443 if u.scheme == "https" else 80)
+            except ValueError:
+                return True
+            # Origin: null（沙箱 iframe、data: 页面）也算跨站
+            return not (u.scheme == "http" and (u.hostname or "").lower() in _HOSTS
+                        and port == int(self.server.server_address[1]))
 
         # ── GET ──
         def do_GET(self):  # noqa: N802
@@ -125,6 +172,13 @@ def _make_handler(app):
             if not self._host_ok():
                 self._send(403, b"forbidden host", "text/plain; charset=utf-8")
                 return
+            if self._cross_site():
+                log.warning("拒绝跨站写请求 %s（Origin=%r，Sec-Fetch-Site=%r）", self.path,
+                            self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site"))
+                # 请求体没读：长连接下它会被当成下一个请求的开头，所以这条连接直接关掉
+                self.close_connection = True
+                self._send(403, b"cross-site request refused", "text/plain; charset=utf-8")
+                return
             path = urlparse(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length > 0 else b""
@@ -146,7 +200,10 @@ def _make_handler(app):
 
         def _route(self, path: str, body: dict) -> None:
             if path == "/api/sub":
-                ok, note = app.import_sub(str(body.get("url") or ""), str(body.get("ua") or ""))
+                # 不带 fallbacks 字段 = 沿用已存的备用列表；带空数组 = 明确清空
+                fallbacks = None if "fallbacks" not in body else _lines(body.get("fallbacks"))
+                ok, note = app.import_sub(str(body.get("url") or ""), str(body.get("ua") or ""),
+                                          fallbacks)
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/kernel":
                 # 前端发 {"on": bool}，脚本发 {"action": "start"|"stop"}，两种都认
@@ -166,13 +223,20 @@ def _make_handler(app):
                 ok, note = app.delete_profile(str(body.get("id") or ""))
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/lock":
-                ok, note = app.lock(str(body.get("id") or ""), str(body.get("ip") or ""))
+                # service 非空 = 只锁这一个服务（同一个 listener 上按域名分流）
+                ok, note = app.lock(str(body.get("id") or ""), str(body.get("ip") or ""),
+                                    str(body.get("service") or ""))
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/unlock":
-                ok, note = app.unlock(str(body.get("id") or ""), str(body.get("why") or ""))
+                ok, note = app.unlock(str(body.get("id") or ""), str(body.get("why") or ""),
+                                      str(body.get("service") or ""))
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/build":
                 ok, note = app.build_exitmap()
+                return self._ok(note) if ok else self._fail(note)
+            if path == "/api/purity":
+                # 纯净度是直连查的，不占内核：随时可以重测
+                ok, note = app.measure_purity(force=_flag(body.get("force", False)))
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/consist":
                 return self._json({"ok": True, "consist": app.consist(str(body.get("id") or "")),
@@ -186,9 +250,22 @@ def _make_handler(app):
             if path == "/api/view":
                 ok, note = app.set_view(str(body.get("view") or ""))
                 return self._ok(note) if ok else self._fail(note)
+            if path == "/api/theme":
+                ok, note = app.set_theme(str(body.get("theme") or ""))
+                return self._ok(note) if ok else self._fail(note)
+            if path == "/api/lang":
+                ok, note = app.set_lang(str(body.get("lang") or ""))
+                return self._ok(note) if ok else self._fail(note)
             if path == "/api/sticky":
                 ok, note = app.set_sticky(_flag(body.get("on", True)))
                 return self._ok(note) if ok else self._fail(note)
+            if path == "/api/autostart":
+                ok, note = app.set_autostart(_flag(body.get("on", True)))
+                return self._ok(note) if ok else self._fail(note)
+            if path == "/api/quit":
+                # 无窗口 + 托盘失效时的唯一出口：回完这一句再关界面服务
+                app.request_quit()
+                return self._json({"ok": True, "bye": True})
             self._fail("没有这个接口：" + path, 404)
 
     return Handler
@@ -217,7 +294,7 @@ def serve(app, host: str = "127.0.0.1", port: int = 0, open_browser: bool = True
     port = real
     url = "http://" + host + ":" + str(port) + "/"
     log.info("界面在 %s", url)
-    print("Moor 界面：", url, flush=True)
+    say("Moor 界面：" + url)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     return httpd, url

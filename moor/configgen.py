@@ -16,7 +16,7 @@ from typing import Any, Iterable
 
 import yaml
 
-from . import aiaccounts, ai_exitmap
+from . import aiaccounts, ai_exitmap, purity as purity_mod
 from .paths import CONFIG
 from .settings import port_setting as _port
 
@@ -116,10 +116,29 @@ def _sanitize(cfg: dict, main_group: str = "") -> dict:
     return cfg
 
 
-def _profile_groups(node_names: list, profiles: list, exitmap: dict | None) -> tuple[list, list]:
+def _gate(pool: list, exitmap: dict | None, prof: dict, floor: int,
+          purity_map: dict | None) -> tuple[list, dict]:
+    """过一遍纯净度门槛。滤空不算数（见 purity.filter_pool 的说明）。"""
+    own = prof.get("purity_floor")
+    try:
+        use = int(own) if isinstance(own, (int, float)) else int(floor)
+    except (TypeError, ValueError):
+        use = int(floor)
+    gate = purity_mod.filter_pool(pool, exitmap, use, recs=purity_map)
+    info = {"floor": gate["floor"], "dropped": gate["dropped"],
+            "unknown": gate["unknown"], "emptied": gate["emptied"]}
+    if gate["dropped"]:
+        log.info("档案 %s 的出口池按纯净度门槛挡掉 %d 个节点（门槛 %s）",
+                 prof.get("id"), len(gate["dropped"]), gate["floor"])
+    return list(gate["pool"]), info
+
+
+def _profile_groups(node_names: list, profiles: list, exitmap: dict | None,
+                    purity_map: dict | None = None, floor: int = 60) -> tuple[list, list]:
     """每个启用档案一个 select 组，成员限定在它锁定的出口池里。
 
     池子为空宁可不建组 —— 建了空组等于让它选中一个不存在的节点。
+    纯净度门槛在池子确定之后、写进组之前生效；把池子滤空时门槛自动让路。
     """
     groups: list[dict] = []
     made: list[dict] = []
@@ -137,52 +156,146 @@ def _profile_groups(node_names: list, profiles: list, exitmap: dict | None) -> t
         if not pool:
             log.warning("档案 %s 的出口池是空的，不建组（锁 %s）", name, locked or "未锁")
             continue
+        pool, gate = _gate(pool, exitmap, prof, floor, purity_map)
         pin = str(prof.get("bind_node") or "")
         if pin in pool:
             pool.remove(pin)
             pool.insert(0, pin)
         groups.append({"name": name, "type": "select", "proxies": pool})
-        made.append({"name": name, "profile": prof, "pool": pool})
+        subs = _service_groups(groups, name, prof, node_names, locked, exitmap,
+                               purity_map, floor)
+        made.append({"name": name, "profile": prof, "pool": pool, "gate": gate,
+                     "services": subs})
     return groups, made
 
 
-def _profile_listeners(made: list, settings: Any) -> list:
-    base = _port(settings, "port_base", 17891)
-    out = []
-    for index, item in enumerate(made):
-        pid = str(item["profile"].get("id") or "")
-        port = base + index
-        if port > 65535:
-            log.warning("端口基数太大，档案 %s 拿不到端口", pid)
+def _service_groups(groups: list, base_name: str, prof: dict, node_names: list,
+                    locked: str, exitmap: dict | None, purity_map: dict | None,
+                    floor: int) -> list:
+    """一个账号里的「按服务分锁」：每个分锁服务再建一个 select 组。
+
+    这一步只造组，不碰 listener —— 端口是 _assign_ports 统一发的，因为规则里的
+    IN-PORT 必须和 listener 端口逐位相同，分两处算迟早对不上。
+    """
+    locks = aiaccounts.service_locks(prof)
+    if not locks:
+        return []
+    made: list[dict] = []
+    # 按 SERVICE_DOMAINS 的固定顺序走，配置每次生成都字节级可比
+    for svc in SERVICE_DOMAINS:
+        ip = str(locks.get(svc) or "")
+        if not ip or ip == locked:
             continue
-        out.append({
+        pool = [n for n in ai_exitmap.pool(exitmap, ip) if n in node_names] if exitmap else []
+        if not pool:
+            log.warning("档案 %s 的 %s 分锁 %s 没有可用节点，这一路继续走主组",
+                        base_name, svc, ip)
+            continue
+        pool, gate = _gate(pool, exitmap, prof, floor, purity_map)
+        gname = base_name + "-" + svc
+        groups.append({"name": gname, "type": "select", "proxies": pool})
+        made.append({"service": svc, "group": gname, "ip": ip,
+                     "pool": pool, "gate": gate})
+    return made
+
+
+def reserved_ports(settings: Any) -> set:
+    """档案端口不能占的：混合端口、控制端口、界面端口。"""
+    return {_port(settings, "mixed_port", 7891), _port(settings, "controller_port", 9091),
+            _port(settings, "ui_port", 7911)}
+
+
+def profile_ports(profiles: list, settings: Any) -> dict:
+    """{档案 id: 本地端口}。配置生成和状态页都只认这一份（见 aiaccounts.port_plan）。"""
+    return aiaccounts.port_plan(profiles, _port(settings, "port_base", 17891),
+                                reserved_ports(settings))
+
+
+def _assign_ports(made: list, settings: Any, profiles: list | None = None) -> None:
+    """端口只在这里发一次：listener 和规则里的 IN-PORT 必须是同一个数。
+
+    按「全部档案」算，不按「建出了组的档案」算：停用或池子为空的档案也占着端口，
+    否则它后面的档案会整体错一格，用户工具里填的端口就指到了别的账号上。
+    """
+    plan = profile_ports(profiles if profiles is not None
+                         else [item["profile"] for item in made], settings)
+    for item in made:
+        port = plan.get(str(item["profile"].get("id") or ""), 0)
+        if not port:
+            log.warning("档案 %s 拿不到本地端口（端口基数太大？）", item["profile"].get("id"))
+        item["port"] = port
+
+
+def _profile_listeners(made: list) -> list:
+    out = []
+    for item in made:
+        pid = str(item["profile"].get("id") or "")
+        port = int(item.get("port") or 0)
+        if not port:
+            continue
+        listener = {
             "name": "ai-" + pid,
             "type": "mixed",
             "port": port,
             "listen": "127.0.0.1",
-            "proxy": item["name"],
-        })
+        }
+        # 有分锁的档案不能写 listener 级 proxy：它会把整个端口钉在一个组上，
+        # 域名规则根本没机会生效。其余情况保持老样子（规则少一层，行为更直观）。
+        if not item.get("services"):
+            listener["proxy"] = item["name"]
+        out.append(listener)
     return out
 
 
 def _profile_rules(made: list) -> list:
+    """端口内的分流规则 + 全局域名规则。
+
+    顺序很重要：IN-PORT 那几条必须排在最前面，否则同域名的全局规则会先命中，
+    分锁就等于没设。全局域名规则也跳过已被分锁覆盖的服务。
+    """
+    ported: list[str] = []
+    fallback: list[str] = []
+    scoped: dict[str, str] = {}      # 服务 → 在它上面分锁的档案 id
+    for item in made:
+        port = int(item.get("port") or 0)
+        subs = item.get("services") or []
+        if not port or not subs:
+            continue
+        for sub in subs:
+            svc = str(sub["service"])
+            scoped.setdefault(svc, str(item["profile"].get("id") or ""))
+            for domain in SERVICE_DOMAINS.get(svc, ()):
+                ported.append("AND,((IN-PORT,%d),(DOMAIN-SUFFIX,%s)),%s"
+                              % (port, domain, sub["group"]))
+        fallback.append("IN-PORT,%d,%s" % (port, item["name"]))
+
     by_service: dict[str, list] = {}
     for item in made:
         service = str(item["profile"].get("service") or "custom")
         by_service.setdefault(service, []).append(item)
     rules = []
     for service, items in by_service.items():
+        if service in scoped:
+            # 同一个域名只能指一个组。被分锁的服务不再插全局规则 —— 但要说出来：
+            # 这是跨档案的影响（A 分了锁，B 的全局规则也跟着消失），沉默会让人
+            # 以为是自己写错了。走 listener proxy 的流量不受影响。
+            owner = scoped[service]
+            owners = [str(i["profile"].get("id") or "") for i in items]
+            if owner and owner not in owners:
+                log.info("服务 %s 被档案 %s 分了锁，%s 的全局域名规则这一轮不插",
+                         service, owner, "/".join(owners))
+            continue
         if len(items) > 1:
             log.warning("服务 %s 有 %d 个档案，域名不插规则（同一个域名只能指一个组）", service, len(items))
             continue
         group = items[0]["name"]
         for domain in SERVICE_DOMAINS.get(service, ()):
             rules.append("DOMAIN-SUFFIX," + domain + "," + group)
-    return rules
+    return ported + fallback + rules
 
 
 def build(sub: dict, settings: Any, profiles: list | None = None,
-          exitmap: dict | None = None) -> dict:
+          exitmap: dict | None = None, purity_map: dict | None = None) -> dict:
     """把订阅节点 + 账号档案拼成一份完整配置。"""
     used: set = set()
     proxies = []
@@ -198,14 +311,21 @@ def build(sub: dict, settings: Any, profiles: list | None = None,
         db = aiaccounts.load()
         profiles = profiles if profiles is not None else list(db.get("profiles") or [])
         exitmap = exitmap if exitmap is not None else ai_exitmap.load()
+    if purity_map is None:
+        purity_map = purity_mod.load()
+    try:
+        floor = int(settings.get("purity_floor") or 60)
+    except (TypeError, ValueError):
+        floor = 60
 
     groups: list[dict] = [{
         "name": GROUP_MAIN,
         "type": "select",
         "proxies": node_names + (["DIRECT"] if node_names else []),
     }]
-    prof_groups, made = _profile_groups(node_names, profiles, exitmap)
+    prof_groups, made = _profile_groups(node_names, profiles, exitmap, purity_map, floor)
     groups.extend(prof_groups)
+    _assign_ports(made, settings, profiles)
 
     rules = _profile_rules(made) + ["MATCH," + GROUP_MAIN]
 
@@ -231,7 +351,7 @@ def build(sub: dict, settings: Any, profiles: list | None = None,
         },
         "proxies": proxies,
         "proxy-groups": groups,
-        "listeners": _profile_listeners(made, settings),
+        "listeners": _profile_listeners(made),
         "rules": rules,
     }
     return _sanitize(cfg, str(settings.get("main_group") or GROUP_MAIN))
@@ -266,4 +386,5 @@ def read(path: Path | None = None) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-__all__ = ["build", "write", "read", "SERVICE_DOMAINS", "GROUP_MAIN", "_sanitize", "_rule_policy", "_rewire"]
+__all__ = ["build", "write", "read", "SERVICE_DOMAINS", "GROUP_MAIN", "_sanitize", "_rule_policy",
+           "_rewire", "profile_ports", "reserved_ports"]
