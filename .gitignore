@@ -1,10 +1,12 @@
 data/
+bin/
 *.pyc
 __pycache__/
 .DS_Store
-Thumbs.db
 *.log
 dist/
 build/
 .venv/
 node_modules/
+*.tmp
+.pytest_cache/

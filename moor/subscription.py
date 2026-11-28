@@ -1,0 +1,206 @@
+"""订阅：下载、解析、挑出真节点。
+
+市面上的机场有三种给法，Moor 都得认：
+1. mihomo/clash 的 YAML（proxies + proxy-groups）
+2. 分享链接文本（ss:// vmess:// trojan:// ...，v2rayN / Shadowrocket 的那套）
+3. 干脆返回一个网页（订阅到期、链接失效、或者这个链接只认某个客户端的 UA）
+
+第 3 种最容易骗过程序：HTTP 200、有内容、能解析，但节点全是
+「使用的设备过多」「不支持您的代理软件」这类占位。占位节点必须当失败处理，
+否则会把好配置覆盖成一堆假节点，用户看到的是「全部节点都挂了」。
+"""
+from __future__ import annotations
+
+import base64
+import logging
+
+import requests
+import yaml
+
+from . import sublinks
+from .paths import SUB_CACHE
+
+log = logging.getLogger("subscription")
+
+
+class SubscriptionError(Exception):
+    """订阅内容不可用（区别于网络错误）。"""
+
+
+INFO_MARKERS = (
+    "剩余流量", "到期", "过期", "距离下次", "套餐", "重置", "官网", "客服",
+    "订阅", "流量", "群组", "设备", "倍率", "公告", "禁止", "警告", "提示",
+    "使用的设备过多", "设备过多", "设备超限", "同时在线", "登录设备", "设备数",
+    "不支持您的代理软件", "换用支持", "请换用", "官网地址", "获取新订阅",
+)
+
+UA_CANDIDATES = ("clash.meta", "v2rayN/6.31", "ClashforWindows/0.20.39")
+
+# 只有「格式问题」值得换个 UA 再试一口。账号级软拒绝不是格式问题，
+# 换 UA 只会拿到另一种假内容（实测同一链接三种 UA 给三份不同的占位）。
+_UA_RETRY_HINTS = (
+    "不是 YAML", "是网页不是订阅", "分享链接格式", "proxy-groups",
+    "不是字典", "解析失败",
+)
+
+
+def is_info_node(name: str) -> bool:
+    text = str(name or "")
+    return any(marker in text for marker in INFO_MARKERS)
+
+
+def _ua_order(preferred: str) -> list:
+    order = [preferred] if preferred else []
+    for ua in UA_CANDIDATES:
+        if ua not in order:
+            order.append(ua)
+    return order
+
+
+def _maybe_base64(text: str) -> str:
+    """有些机场给的是整串 base64 的节点列表。
+
+    base64 至少有四种变体：标准 / URL-safe、带 / 不带 padding。只认「长度能被 4
+    整除的标准串」不够，剩下的会被原样丢给 YAML，用户只看到「不是 YAML 字典」。
+    """
+    s = text.strip()
+    if "proxies:" in s or "://" in s:
+        return s
+    compact = "".join(s.split()).replace("-", "+").replace("_", "/").rstrip("=")
+    if len(compact) < 32:
+        return s
+    try:
+        raw = base64.b64decode(compact + "=" * (-len(compact) % 4), validate=False)
+    except Exception:  # noqa: BLE001
+        return s
+    try:
+        dec = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        dec = raw.decode("gb18030", "ignore")
+    return dec if ("proxies:" in dec or "://" in dec) else s
+
+
+def parse(text: str) -> dict:
+    """文本 → {"proxies": [...]}。不联网、不落盘。"""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", "replace")
+    if not isinstance(text, str) or not text.strip():
+        raise SubscriptionError("订阅是空的（0 字节）—— 链接可能已失效，或机场在限流")
+    head = text.lstrip()[:400].lower()
+    if head.startswith("<") or "<html" in head or "<!doctype html" in head:
+        raise SubscriptionError(
+            "机场返回的是网页不是订阅 —— 多半是订阅到期、链接失效，"
+            "或者这个链接只认某个客户端的 UA"
+        )
+
+    text = _maybe_base64(text)
+
+    if sublinks.is_link_sub(text):
+        cfg = sublinks.parse_sub(text)
+        proxies = [p for p in cfg.get("proxies") or [] if not is_info_node(p.get("name"))]
+        if not proxies:
+            raise SubscriptionError(
+                "订阅是分享链接格式，但里面全是占位节点 —— 多半是设备数超限或套餐到期"
+            )
+        cfg["proxies"] = proxies
+        return cfg
+
+    try:
+        cfg = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise SubscriptionError("订阅内容不是 YAML：" + str(e)[:200]) from e
+    if not isinstance(cfg, dict):
+        raise SubscriptionError("订阅内容不是 YAML 字典（开头是：" + text.lstrip()[:40] + "）")
+    if not cfg.get("proxies") and not cfg.get("proxy-providers"):
+        raise SubscriptionError("订阅里没有 proxies 段")
+
+    cfg.setdefault("proxy-groups", [])
+    inline = cfg.get("proxies") or []
+    if inline and all(is_info_node(p.get("name")) for p in inline if isinstance(p, dict)):
+        raise SubscriptionError(
+            "订阅里没有可用节点，机场返回：" + str(inline[0].get("name"))
+            + " —— 多半是设备数超限/账号被限流，先关掉其它客户端再更新"
+        )
+    return cfg
+
+
+def normalize(cfg: dict) -> dict:
+    """筛掉占位节点与字段不全的条目，返回可直接写配置的形态。"""
+    raw = [p for p in cfg.get("proxies") or [] if isinstance(p, dict)]
+    if not raw and cfg.get("proxy-providers"):
+        raise SubscriptionError("这个订阅用的是 proxy-providers，Moor 暂不支持，换一条订阅")
+    proxies = []
+    for item in raw:
+        name = str(item.get("name") or "")
+        if not name or is_info_node(name):
+            continue
+        if not item.get("type") or not item.get("server") or not item.get("port"):
+            continue
+        proxies.append(item)
+    if not proxies:
+        raise SubscriptionError("订阅里没有可用节点（机场可能限流、设备数超限或套餐到期）")
+    return {"proxies": proxies}
+
+
+def fetch(url: str, ua: str = "", timeout: int = 25) -> str:
+    session = requests.Session()
+    session.trust_env = False  # 不吃系统代理环境变量：订阅要直连才准
+    headers = {"User-Agent": ua or "clash.meta", "Accept": "*/*"}
+    resp = session.get(url, headers=headers, timeout=timeout)
+    if resp.status_code != 200:
+        raise SubscriptionError("订阅地址返回 HTTP " + str(resp.status_code))
+    return resp.text
+
+
+def fetch_and_parse(url: str, ua: str = "clash.meta", timeout: int = 25) -> tuple:
+    """下载 + 解析，格式问题就换 UA 再试；网络错误直接抛（换 UA 没用）。"""
+    if not str(url or "").strip():
+        raise SubscriptionError("还没填订阅地址")
+    last = None
+    for candidate in _ua_order(ua):
+        text = fetch(url, candidate, timeout)
+        if not text.strip():
+            raise SubscriptionError("订阅是空的（0 字节）—— 链接可能已失效")
+        try:
+            return text, parse(text), candidate
+        except SubscriptionError as e:
+            last = e
+            msg = str(e)
+            if not any(hint in msg for hint in _UA_RETRY_HINTS):
+                raise
+            log.info("UA %s 拿到不可用的内容（%s），换一个再试", candidate, msg[:60])
+    raise SubscriptionError("三种 UA 都拿不到可用订阅 —— " + str(last))
+
+
+def load_cache() -> dict:
+    try:
+        with open(SUB_CACHE, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_cache(cfg: dict) -> None:
+    text = yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False, width=4096)
+    tmp = SUB_CACHE.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(SUB_CACHE)
+
+
+def import_url(url: str, ua: str = "clash.meta", timeout: int = 25) -> dict:
+    """高层入口：下载 → 解析 → 归一 → 落缓存。返回归一后的订阅。"""
+    _raw, cfg, used_ua = fetch_and_parse(url, ua, timeout)
+    sub = normalize(cfg)
+    sub["_ua"] = used_ua
+    sub["_url"] = url
+    save_cache({"proxies": sub["proxies"], "url": url, "ua": used_ua})
+    log.info("订阅可用：%d 个节点（UA %s）", len(sub["proxies"]), used_ua)
+    return sub
+
+
+__all__ = [
+    "SubscriptionError", "is_info_node", "parse", "normalize",
+    "fetch", "fetch_and_parse", "load_cache", "save_cache", "import_url",
+    "UA_CANDIDATES",
+]

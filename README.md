@@ -7,7 +7,7 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-1d1d1f">
-  <img alt="version" src="https://img.shields.io/badge/version-v0.1.0-0071e3">
+  <img alt="version" src="https://img.shields.io/badge/version-v0.2.0-0071e3">
   <img alt="target" src="https://img.shields.io/badge/target-Windows%20%7C%20macOS-6e6e73">
   <img alt="telemetry" src="https://img.shields.io/badge/telemetry-none-34c759">
 </p>
@@ -29,8 +29,9 @@ Claude、ChatGPT、Gemini 上同时持有多个账号时，每个账号在服务
 | **输出** | 每个账号绑定一个出口 IP；换节点只允许在池内换，出池即拒绝 |
 | **数据** | 全部保存在本机 `data/`，零遥测 |
 
-当前版本 **v0.1** 交付界面与接口契约（可完整点击的界面原型 + `GET /api/state`
-字段定义）。后端接管内核从 v0.2 开始，接口形状已在 v0.1 冻结。
+当前版本 **v0.2**：界面、契约与后端全部接通。它自带一个 mihomo 内核实例，
+导入订阅即可测绘出口、系泊账号、在同池内自动热切。v0.1 冻结的 `GET /api/state`
+字段没有任何破坏性变更——界面与后端现在是同一条真实数据链。
 
 ---
 
@@ -110,19 +111,31 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-v0.1 只需要 Python 3.9+，无第三方依赖。
+只依赖 Python 3.9+ 与一个 mihomo 内核（`bin/mihomo.exe`，仓库不收录，从
+[Releases](https://github.com/MetaCubeX/mihomo/releases) 取 `windows-amd64` 版，
+连同 `GeoIP.dat`、`GeoSite.dat`、`country.mmdb` 一起放进 `bin/`）。
 
 ```bash
 git clone https://github.com/ayuanjc/moor.git
 cd moor
-python tools/preview.py          # http://127.0.0.1:5173/
-python tools/preview.py 8080     # 指定端口
+python run.py                    # 打开 http://127.0.0.1:7900/
 ```
 
-预览服务对 `/api/state` 返回 503，前端因此使用内置样例数据，界面右下角会标注
-"样例数据"。四个视图全部可交互：锁定、解锁、新建、删除、重建画像都会实时改变状态。
+首次启动会生成 `data/settings.json` 与随机控制端口密钥。之后三步：
 
-也可以直接双击 `ui/index.html`——不依赖服务器，同样走样例数据。
+1. 设置 → **导入 / 更换**，粘一条机场订阅（Clash YAML、base64、分享链接都认）。
+2. 出口 → **重建画像**。逐个节点问一次"服务器看到的 IP 是多少"，约两分钟。
+3. 账号 → **新建账号** → **锁定当前出口**。之后换节点只在池内换。
+
+界面开着的任意时刻都可以关掉窗口——内核与守护是独立进程，退出时一并收停。
+
+只想看界面不跑后端：
+
+```bash
+python tools/preview.py          # http://127.0.0.1:5173/
+```
+
+此时 `/api/state` 恒返回 503，前端回落内置样例数据，右下角标注"样例数据"。
 
 ---
 
@@ -153,11 +166,12 @@ python tools/preview.py 8080     # 指定端口
 
 | 做 | 版本 |
 | --- | --- |
-| 导入自己的订阅（兼容主流机场的三种格式与 UA 协商） | v0.2 |
-| 出口测绘与聚类 | v0.2 |
-| 账号系泊、同池热切、漂移告警 | v0.2 |
-| 六态服务探针（可用 / 人机验证 / 地区封锁 / 限流 / TLS 阻断 / 连不上） | v0.3 |
-| 环境自洽检查与一键对齐时区 | v0.3 |
+| 导入自己的订阅（Clash YAML / base64 / 分享链接，含 UA 协商） | ✅ v0.2 |
+| 出口测绘与同 IP 聚类（独占内核，测完还原选择） | ✅ v0.2 |
+| 账号系泊、同池热切、漂移告警 | ✅ v0.2 |
+| 六态服务探针（可用 / 人机验证 / 地区封锁 / 限流 / TLS 阻断 / 连不上） | ✅ v0.2 |
+| 环境自洽检查与一键对齐时区 | ✅ v0.2 |
+| 每个账号独立监听端口，供外部工具直接使用 | ✅ v0.2 |
 
 | 不做 | 原因 |
 | --- | --- |
@@ -186,7 +200,7 @@ python tools/preview.py 8080     # 指定端口
     },
     "pools": [                         // 出口池
       { "ip": "203.0.113.7", "loc": "SG", "count": 3,
-        "nodes": ["🇸🇬新加坡2", "🇸🇬AWS新加坡05", "🇯🇵日本07"] }
+        "nodes": ["新加坡2 | 高速专线", "AWS新加坡05", "日本07"] }
     ],
     "profiles": [{                     // 账号档案
       "id": "claude-main",
@@ -194,7 +208,7 @@ python tools/preview.py 8080     # 指定端口
       "service": "anthropic",          // anthropic|openai|google-gemini|xai|perplexity|cursor|custom
       "locked_ip": "203.0.113.7",      // 空串 = 未系泊
       "loc": "SG", "pool": 3,
-      "bind_node": "🇸🇬新加坡2",
+      "bind_node": "新加坡2 | 高速专线",
       "drift_30d": 2,
       "probe": { "anthropic": "ok" },
       "consist": { "score": 74, "items": [
@@ -215,9 +229,19 @@ python tools/preview.py 8080     # 指定端口
 | 版本 | 内容 | 状态 |
 | --- | --- | --- |
 | v0.1 | 界面与接口契约：三视图、双密度、样例数据预览 | ✅ 已完成 |
-| v0.2 | 接管 mihomo：订阅导入、出口测绘、系泊、同池热切 | 计划中 |
-| v0.3 | 六态探针与环境自洽，漂移历史与告警 | 计划中 |
-| v0.4 | 多平台打包（Windows / macOS）、开机自启、托盘 | 计划中 |
+| v0.2 | 接管 mihomo：订阅导入、出口测绘、系泊、同池热切、六态探针、环境自洽 | ✅ 已完成 |
+| v0.3 | 漂移历史与曲线、出口信誉门槛实测、托盘与开机自启 | 计划中 |
+| v0.4 | 多平台打包（Windows / macOS）与自动更新 | 计划中 |
+
+v0.2 的真机实测（55 个节点，一条商业机场订阅，2026-11）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 测绘耗时 | 116 秒 / 55 节点 / 0 失败 |
+| 不同出口 | 35 个（US 21 · JP 9 · SG 6 · TW 2） |
+| 最大同 IP 池 | 4 个节点共用一个新加坡出口 |
+| IPv6 出口 | 1 个（记录但不入池） |
+| 单节点独占的出口 | 多数——这就是不能靠"节点数"判断可用性的原因 |
 
 后端能力在 [VPNTray](https://github.com/ayuanjc/VPNTray) 1.4.0 中已完成工程验证并
 各自带有测试（`ai_exitmap` / `aiprobe` / `aiaccounts` / `aiconsist`）。Moor 将这些
