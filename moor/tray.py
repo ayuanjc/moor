@@ -327,7 +327,18 @@ class Tray:
         return True
 
     def _load_icon(self) -> int:
-        """先拿自己 exe 的图标，拿不到就退回系统通用图标（只要不是 0 就行）。"""
+        """品牌图标优先，其次自己 exe 的图标，最后系统通用图标（只要不是 0 就行）。
+
+        先读 assets/moor.ico，源码模式下托盘才不会显示 python 的图标；
+        打包后 exe 图标本来就是蓝色的那个，但这层优先顺序仍然对。
+        """
+        try:
+            from . import brand
+            icon = brand.load_hicon(32)
+            if icon:
+                return icon
+        except Exception as e:  # noqa: BLE001
+            log.warning("读品牌图标失败，退回 exe 图标：%s", e)
         big = ctypes.c_void_p()
         small = ctypes.c_void_p()
         try:

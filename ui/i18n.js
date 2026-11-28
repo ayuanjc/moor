@@ -5,8 +5,9 @@
  * 把渲染好的文本节点整句换成英文 —— 中文原文仍然是唯一的事实来源，英文只是层壳。
  *
  * 代价写在明处：新增文案如果忘了加进字典，英文界面里就会露出中文。
- * MOOR_I18N.en 的键就是这件事的清单，`tools/i18n_lint.py` 会检查界面源码里出现过的中文
- * 是否都在字典或规则里（见 docs/交接说明.md 6.12）。
+ * MOOR_I18N.en 的键就是这件事的清单；`tests/test_lang.py` 会解析这份字典并检查
+ * 一批必翻的词是否在册（见 docs/交接说明.md 6.12）。覆盖率目前靠人工量：切 en 后
+ * 逐页看残留，剩下的中文只应该是账号名、节点名、语言名和文件名。
  */
 (function (global) {
   'use strict';
@@ -121,6 +122,15 @@
     "锁定地址": "Locked address",
     "服务端认的是 IP，不是节点名": "servers key on the IP, not the node name",
     "出口纯净度": "Exit purity",
+    "测一下": "Test this",
+    "判定依据": "Why this score",
+    "还没有评分数据": "No purity data yet",
+    "详细地址还没查到 —— 点下面「测一下」": "No address detail yet — press Test this",
+    "这个出口不在画像里": "This exit is not in the map",
+    "IP 是服务端认的，下面那行是它的实际落地": "Servers see the IP; the line below is where it lands",
+    "编号是 ISO 国家码，名字是给人看的": "The code is ISO; the name is for humans",
+    "低于门槛的出口不进 AI 池；「测一下」只查这个出口": "Exits below the floor stay out of the AI pool; Test this checks only this exit",
+    "数据源给的标记：机房、代理、住宅、落地国不一致等": "Flags from the data source: datacenter, proxy, residential, country mismatch",
     "低于门槛的出口不进 AI 池": "exits below the floor stay out of the AI pools",
     "极洁净": "excellent",
     "良好": "good",
@@ -174,7 +184,60 @@
     "内核会一起停掉": "the kernel stops with it",
     "Moor 已退出": "Moor has quit",
     "内核已停，可以关掉这个标签页。要重新用就再打开 Moor。":
-      "The kernel is stopped, so you can close this tab. Open Moor again to start over."
+      "The kernel is stopped, so you can close this tab. Open Moor again to start over.",
+
+    "正在测绘出口": "Mapping exits",
+    "正在量出口纯净度": "Measuring exit purity",
+    "直连查，不占内核，可以继续用": "direct lookup, not using the kernel, keep using the app",
+    "剩余时间还在估": "estimating time left",
+    "收尾中": "finishing up",
+    "测绘中": "Mapping",
+    "测量中": "Measuring",
+    "测纯净度": "Measure purity",
+    "还没有节点 —— 先去设置里导入一条订阅，才有东西可测。":
+      "No nodes yet — import a subscription in Settings first.",
+    "画像正在重建 —— 等这一轮跑完再点": "The exit map is rebuilding — wait for this round",
+    "先导入一条订阅 —— 没有节点就没法测绘":
+      "Import a subscription first — there is nothing to map without nodes",
+    "内核没启动，先启动内核再测绘": "The kernel is not running; starting it before mapping",
+    "正在启动内核…": "Starting the kernel…",
+    "正在量纯净度 —— 等这一轮跑完":
+      "Purity is being measured — wait for this round",
+    "画像还在测绘，等它出来再测纯净度":
+      "The exit map is still being built; measure purity after it finishes",
+    "先重建出口画像 —— 没有出口就没有可评分的目标":
+      "Rebuild the exit map first — there are no exits to score",
+    "这个 IP 就是主出口 —— 分锁要挑一个不同的出口":
+      "That IP is the main exit — pick a different one for a per-service lock",
+    "开始测绘出口…": "Mapping exits…",
+    "开始测出口纯净度…": "Measuring exit purity…",
+    "画像正在重建中 —— 等这一轮跑完再点": "The exit map is rebuilding — wait for this round",
+    "找不到内核（bin/ 里没有 mihomo）—— 安装包不完整，重新解压一次":
+      "mihomo is missing from bin/ — the package is incomplete, unzip it again",
+    "内核没起来或没有节点 —— 先导入订阅": "The kernel is down or there are no nodes — import a subscription",
+    "内核一直被其它任务占用，稍后重试": "The kernel stays busy with another task; try again later",
+    "未知原因": "unknown reason",
+    "切换失败": "switching the node failed",
+    "下一步": "Next step",
+    "简单：只留状态和下一步，技术细节在「专业」里":
+      "Simple: status and next step only — details live in Pro",
+    "专业：端口、节点池、纯净度、分锁、自洽分项全摊开":
+      "Pro: ports, node pools, purity, per-service locks and consistency checks in full",
+    "还没有节点 —— 先导入一条订阅": "No nodes yet — import a subscription first",
+    "还没测过出口 —— 测一遍才知道谁跟谁同一个 IP":
+      "Exits are not mapped yet — one pass shows which nodes share an IP",
+    "内核没在跑 —— 不启动它就只是看记录": "The kernel is off — start it, or this is just a record",
+    "还没系泊 —— 挑一个出口锁住，之后换节点不换 IP":
+      "Not moored yet — lock an exit and node switches keep the IP",
+    "门槛把这个池的节点全挡了 —— 这一轮按全放行处理":
+      "The purity floor filters out this whole pool — this round lets everything through",
+    "这个出口没有同 IP 的备选节点 —— 掉线就等于换 IP":
+      "No spare node on this IP — a drop means a new IP",
+    "同一出口内换节点看「出口」里的节点池":
+      "Swap nodes inside this exit from the pool on the Exits page",
+    "画像": "Map", "纯净度均值": "Avg purity", "订阅": "Subscription",
+    "测绘时间": "Mapped", "池": "Pool", "分锁": "Locks",
+    "状态": "Status", "共用": "Shared"
   };
 
   // 动态句子：数字/名字在句子里，整句查不到表，用规则。
@@ -205,6 +268,27 @@
     [new RegExp("^(.+) 等$"), "$1 et al."],
     [new RegExp("^系统时区与出口国差 (\\d+) 小时$"), "system timezone is $1 h off the exit country"],
     [new RegExp("^(.+) · (可用|挑战|地区受限|被限速|TLS 被拦|连不上)$"), "$1 · $2"],
+
+    [new RegExp("^已完成 (\\d+) / (\\d+)$"), "done $1 / $2"],
+    [new RegExp("^正在测 (.+)$"), "testing $1"],
+    [new RegExp("^已用 (\\d+) 秒$"), "elapsed $1s"],
+    [new RegExp("^已用 (\\d+) 分 (\\d+) 秒$"), "elapsed $1m $2s"],
+    [new RegExp("^已用 (\\d+) 小时 (\\d+) 分$"), "elapsed $1h $2m"],
+    [new RegExp("^已用 (\\d+) 分$"), "elapsed $1m"],
+    [new RegExp("^剩余约 (\\d+) 秒$"), "~$1s left"],
+    [new RegExp("^剩余约 (\\d+) 分 (\\d+) 秒$"), "~$1m $2s left"],
+    [new RegExp("^剩余约 (\\d+) 小时 (\\d+) 分$"), "~$1h $2m left"],
+    [new RegExp("^剩余约 (\\d+) 分$"), "~$1m left"],
+    [new RegExp("^上次测绘没成功：(.+)$"), "Last build failed: $1"],
+    [new RegExp("^30 天里漂过 (\\d+) 次 —— 点开看是哪几次$"), "$1 drift(s) in 30 days — open to see when"],
+    [new RegExp("^一切正常 —— 同一出口里还有 (\\d+) 个节点可以换$"), "All good — $1 more node(s) in this exit"],
+    [new RegExp("^(\\d+) 个账号，(\\d+) 个还没系泊$"), "$1 accounts, $2 not moored yet"],
+    [new RegExp("^全部已系泊$"), "all moored"],
+    [new RegExp("^(\\d+) 个账号，全部已系泊$"), "$1 accounts, all moored"],
+    [new RegExp("^(\\d+) 个账号$"), "$1 accounts"],
+    [new RegExp("^(\\d+) 个已系泊$"), "$1 moored"],
+    [new RegExp("^(\\d+) 个出口$"), "$1 exits"],
+    [new RegExp("^门槛挡掉 (\\d+) 个节点$"), "floor dropped $1 nodes"],
   ];
 
   // 这些不该被当成「文案」：品牌名、协议名、文件名、服务名、纯数据。

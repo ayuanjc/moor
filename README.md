@@ -7,7 +7,7 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-1d1d1f">
-  <img alt="version" src="https://img.shields.io/badge/version-v0.3.1-0071e3">
+  <img alt="version" src="https://img.shields.io/badge/version-v0.3.2-0071e3">
   <img alt="target" src="https://img.shields.io/badge/target-Windows%20%7C%20macOS-6e6e73">
   <img alt="telemetry" src="https://img.shields.io/badge/telemetry-none-34c759">
 </p>
@@ -29,9 +29,12 @@ Claude、ChatGPT、Gemini 上同时持有多个账号时，每个账号在服务
 | **输出** | 每个账号绑定一个出口 IP；换节点只允许在池内换，出池即拒绝 |
 | **数据** | 全部保存在本机 `data/`，零遥测 |
 
-当前版本 **v0.3.1**：界面是一个**独立窗口**（WebView2 / WKWebView，不再是浏览器标签）、托盘右键菜单
+当前版本 **v0.3.2**：界面是一个**独立窗口**（WebView2 / WKWebView，不再是浏览器标签）、托盘右键菜单
 自绘、托盘常驻（无控制台窗口、第二次双击不起第二个进程）、出口纯净度硬门槛、一个档案按服务分别系泊、
-macOS / Linux 可运行；界面补齐暗色与中英文。`GET /api/state` 的字段
+macOS / Linux 可运行；界面补齐暗色与中英文。0.3.2 再加三件「用起来别猜」的事：测绘与纯净度都有
+**进度条**（百分比、已用时间、剩余估算，没有样本就不估），六处**防呆**（缺订阅先带你去设置、
+内核没起先起再测、重复点击只提示、没有画像不测纯净度、分锁挑同一个 IP 直接拒绝、换订阅先确认后果），
+以及账号详情页能看**地区编号+名字、锁定 IP 的实际落点、只测这一个出口的纯净度**。**简单 / 专业**两个档位按「结论在前、依据在后」分工：简单档每张卡只讲状态与下一句该做什么，专业档把端口、节点池、纯净度、分锁、自洽分项全摊开 —— 同一个渲染函数，一个开关切密度。`GET /api/state` 的字段
 只增不改 —— v0.2 的契约没有被破坏，旧数据目录可以直接升上来。
 
 ---
@@ -116,6 +119,9 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 或 `Moor-0.3.1-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
 
+> 0.3.2 还没打包成安装包（Releases 里最新的二进制仍是 0.3.1）；0.3.2 的改动要按下面「从源码跑」的方式
+> 才能看到。下一个安装包会把这段时间的改动一起带上。
+
 从源码跑需要 `pip install pyyaml requests pywebview`；没有 pywebview 时界面会退回浏览器，功能一样。
 
 macOS 包没做 Apple 开发者签名：**第一次要右键 → 打开 → 再点「打开」**。
@@ -164,6 +170,15 @@ python tools/preview.py          # http://127.0.0.1:5173/
 
 唯一的装饰元素是卡片里的**缆绳**：点线从服务圆牌拉到出口 IP 胶囊。未系泊时断开，
 不留假连接；发生过漂移则转为告警色。
+
+测绘与纯净度这类要等两分钟的动作，出口页顶部会给一条**进度卡**：百分比、已用时间、剩余估算，
+外加「正在测哪个 IP」；没测出样本时不编剩余时间，只写「还在估」。后台失败不靠气泡（一过就没了），
+而是留在页面顶部一条提示条 + 「N 分钟前」。
+
+账号详情页把「服务端到底看到什么」摊开：地区写 `SG · 新加坡`（编号能对配置，名字给人看），
+锁定 IP 下面一行是它的实际落点（城市 / 归属组织 AS 号 / Cloudflare 入口点），出口纯净度旁边有
+「测一下」只测这一个出口。窗口、任务栏、托盘三处图标是同一份 `assets/moor.ico`，不再是
+「窗口一个样、托盘一个样」。
 
 <p align="center"><img src="docs/screens/detail.png" width="880" alt="账号详情"></p>
 
@@ -255,6 +270,12 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | v0.3.1 | 原生窗口：`moor/desktop.py`（pywebview + WebView2/WKWebView，单实例聚焦，缺依赖回退浏览器）+ `POST /api/focus` | ✅ 已发布 |
 | v0.3.1 | 自绘托盘菜单：`moor/menu.py`（owner-draw GDI，标题行带状态副标题、线条图标、圆角高亮、跟系统明暗；异常回退系统菜单） | ✅ 已发布 |
 | v0.3.1 | 品牌图标：`tools/make_icon.py`（纯 Python SDF 画标 + PNG-in-ICO，无 Pillow）→ 窗口图标 / exe 图标 / macOS .icns | ✅ 已发布 |
+| v0.3.2 | 进度条：`app.progress_of` + `ui/app.js` 的 `progressBox`（百分比 / 已用 / 剩余估算，没有样本就不估） | 🚧 已实现（未打包） |
+| v0.3.2 | 防呆：无订阅跳设置、内核没起先起再测、重复点击只提示、没有画像不测纯净度、分锁同 IP 拒绝、换订阅先确认；失败原因留在界面 | 🚧 已实现（未打包） |
+| v0.3.2 | 详情页：地区写「ISO 编号 · 名字」、锁定地址带落点（城市 / 组织 AS 号 / Cloudflare 入口点）、纯净度可只测一个出口（`POST /api/purity {ip}`）、详情页也能切简单/专业 | 🚧 已实现（未打包） |
+| v0.3.2 | 出口列表「竖表头」修掉：`th` 不换行 + `table-layout:fixed` + `colgroup` + 卡片内横向滚动 | 🚧 已实现（未打包） |
+| v0.3.2 | 图标统一：`moor/brand.py` 一处读 `assets/`，托盘、任务栏（`WM_SETICON`）、窗口共用同一份 | 🚧 已实现（未打包） |
+| v0.3.2 | 两档视图重做：简单档卡片带「下一步」（一句话 + 一个按钮），专业档 10 列表格 + 汇总表尾；详情页与出口页随档变密度（`isPro()` 一个开关，没有第二套模板） | 🚧 已实现（未打包） |
 | v0.4 | 漂移历史与曲线（托盘、开机自启、暗色、i18n、跨平台已在 v0.3.0 落地） | 计划中 |
 | v0.4 | 多平台打包（Windows / macOS）与自动更新 | 计划中 |
 

@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -30,6 +30,27 @@ GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
 THEMES = ("auto", "light", "dark")
 # 界面语言：auto = 跟着浏览器；zh / en 是用户自己按下的键。
 LANGS = ("auto", "zh", "en")
+
+
+def progress_of(done: int, total: int, started: float, now: float | None = None) -> dict:
+    """把「第几个 / 共几个 / 从什么时候开始」换算成界面要的那四个数。
+
+    进度条最怕的是「条在动但不知道还要多久」，所以除百分比外还给出已经花掉的秒数
+    和按当前速度估算的剩余秒数。估算只用已经观测到的平均耗时，没有样本就报 0，
+    界面显示「算不出」而不是编一个数字。
+    """
+    now = time.time() if now is None else float(now)
+    total = max(0, int(total or 0))
+    done = max(0, int(done or 0))
+    if total:
+        done = min(done, total)
+    elapsed = int(max(0.0, now - started)) if started else 0
+    percent = int(round(done * 100.0 / total)) if total else 0
+    eta = 0
+    if done > 0 and total > done and elapsed > 0:
+        eta = int(round(elapsed / float(done) * (total - done)))
+    return {"done": done, "total": total, "percent": percent,
+            "elapsed_s": elapsed, "eta_s": eta}
 
 
 class App:
@@ -64,6 +85,12 @@ class App:
         self._purity_running = False
         self._purity_progress: tuple = (0, 0, "")
         self._purity_last: dict = {}
+        self._purity_started = 0.0
+        self._purity_error = ""
+        # 画像的开始时间与上一次失败原因：进度条要靠它算剩余时间，失败要说得出来
+        self._build_started = 0.0
+        self._build_error = ""
+        self._build_error_at = 0
         self.started_at = int(time.time())
         self._ensure_ports()
 
@@ -398,71 +425,106 @@ class App:
 
     # ── 出口画像 ───────────────────────────────────────
     def build_exitmap(self) -> tuple:
+        """起一轮测绘。真正干活的是 _build_exitmap_run()。
+
+        门口的几条检查都是「点了才知道不行」的事：与其让用户等 120 秒抢锁再失败，
+        不如当场说清楚缺什么。
+        """
         if self.sticky.building:
-            return False, "画像正在重建中"
+            return False, "画像正在重建中 —— 等这一轮跑完再点"
+        if not paths.MIHOMO.exists():
+            return False, "找不到内核（bin/ 里没有 mihomo）—— 安装包不完整，重新解压一次"
         nodes = self.nodes()
         if not nodes:
             return False, "内核没起来或没有节点 —— 先导入订阅"
         group = str(self.settings.get("main_group") or configgen.GROUP_MAIN)
-
-        def run() -> None:
-            # 内核是独占资源：巡检、测速、切节点都要它。抢不到就排队等一两分钟，
-            # 直接报「被占用」会让用户刚启动时点一次失败一次。
-            if not self._claim_work(120.0):
-                self._notify("出口测绘放弃", "内核一直被其它任务占用，稍后重试")
-                return
-            try:
-                out = self.sticky.rebuild(nodes, group, force=True)
-                if out.get("ok"):
-                    self._notify("出口测绘完成",
-                                 str(len((out.get("exitmap") or {}).get("exits") or {})) + " 个出口")
-                    # 画像一出来就顺手量纯净度：它是直连查的，不占内核也不占 busylock，
-                    # 顺手做掉，用户就不用再记着点一次按钮（门槛才有数据可用）。
-                    res = self._measure_purity_sync()
-                    if res.get("scored"):
-                        self._notify("出口纯净度已更新", str(res["scored"]) + " 个出口")
-                    self.apply("画像")
-                else:
-                    self._notify("出口测绘失败", str(out.get("error") or ""))
-            finally:
-                self._release_work()
-                self._memo = (0.0, None)
-
-        threading.Thread(target=run, name="moor-exitmap", daemon=True).start()
+        self._build_started = time.time()
+        self._build_error = ""
+        threading.Thread(target=self._build_exitmap_run, args=(nodes, group),
+                         name="moor-exitmap", daemon=True).start()
         return True, ""
 
+    def _build_exitmap_run(self, nodes: list, group: str) -> None:
+        """测绘的全部过程，从抢锁到写配置。单独一个方法方便测试直接调。"""
+        claimed = False
+        try:
+            # 内核是独占资源：巡检、测速、切节点都要它。抢不到就排队等一两分钟，
+            # 直接报「被占用」会让用户刚启动时点一次失败一次。
+            claimed = self._claim_work(120.0)
+            if not claimed:
+                self._build_error = "内核一直被其它任务占用，稍后重试"
+                self._build_error_at = int(time.time())
+                self._notify("出口测绘放弃", self._build_error)
+                return
+            out = self.sticky.rebuild(nodes, group, force=True)
+            if out.get("ok"):
+                self._notify("出口测绘完成",
+                             str(len((out.get("exitmap") or {}).get("exits") or {})) + " 个出口")
+                # 画像一出来就顺手量纯净度：它是直连查的，不占内核也不占 busylock，
+                # 顺手做掉，用户就不用再记着点一次按钮（门槛才有数据可用）。
+                res = self._measure_purity_sync()
+                if res.get("scored"):
+                    self._notify("出口纯净度已更新", str(res["scored"]) + " 个出口")
+                self.apply("画像")
+            else:
+                self._build_error = str(out.get("error") or "未知原因")
+                self._build_error_at = int(time.time())
+                self._notify("出口测绘失败", self._build_error)
+        finally:
+            if claimed:
+                self._release_work()
+            self._build_started = 0.0
+            self._memo = (0.0, None)
+
     # ── 出口纯净度 ─────────────────────────────────────
-    def measure_purity(self, force: bool = False) -> tuple:
-        """量一遍出口纯净度（直连查，不占内核），量完重新生成配置。"""
+    def measure_purity(self, force: bool = False, ips: list | None = None) -> tuple:
+        """量出口纯净度（直连查，不占内核），量完重新生成配置。
+
+        ips 为空 = 测画像里的全部出口；给了就只测这几个（详情页「测一下」用），
+        但必须是画像里的出口 —— 凭空一个 IP 测出来的分数没有节点能对应上。
+        """
         if self._purity_running:
             return False, "纯净度正在测，等这一轮跑完"
-        if not ((self.sticky.exitmap() or {}).get("exits")):
+        exits = (self.sticky.exitmap() or {}).get("exits") or {}
+        if not exits:
             return False, "还没有出口画像 —— 先建一次画像，再测纯净度"
+        wanted = [str(x) for x in (ips or []) if str(x or "").strip()]
+        if wanted:
+            missing = [x for x in wanted if x not in exits]
+            if missing:
+                return False, missing[0] + " 不在画像里 —— 先重建画像"
 
         def run() -> None:
-            res = self._measure_purity_sync(force=force)
+            res = self._measure_purity_sync(force=force, ips=wanted or None)
             if res.get("scored"):
                 self._notify("出口纯净度已更新", str(res["scored"]) + " 个出口")
             elif res.get("ips"):
                 self._notify("出口纯净度没测到", "数据源没回话，门槛这一轮按放行处理")
             self.apply("纯净度")
 
+        self._purity_started = time.time()
         self._purity_running = True
         threading.Thread(target=run, name="moor-purity", daemon=True).start()
         return True, ""
 
-    def _measure_purity_sync(self, force: bool = False) -> dict:
-        ips = [str(ip) for ip in ((self.sticky.exitmap() or {}).get("exits") or {})]
+    def _measure_purity_sync(self, force: bool = False, ips: list | None = None) -> dict:
+        every = [str(ip) for ip in ((self.sticky.exitmap() or {}).get("exits") or {})]
+        ips = [ip for ip in (ips or every) if ip in every] or every
         self._purity_running = True
+        self._purity_error = ""
+        if not self._purity_started:
+            self._purity_started = time.time()
         try:
             out = purity.measure(ips, force=force, on_progress=self._purity_tick)
         except Exception as e:  # noqa: BLE001
             log.warning("纯净度测量失败: %s", e)
+            self._purity_error = str(e)[:120]
             out = {"ips": len(ips), "scored": 0, "reused": 0,
                    "failed": {ip: str(e)[:80] for ip in ips}, "ms": 0}
         finally:
             self._purity_running = False
             self._purity_progress = (0, 0, "")
+            self._purity_started = 0.0
             self._memo = (0.0, None)
         self._purity_last = {"at": int(time.time()), "ips": int(out.get("ips") or 0),
                              "scored": int(out.get("scored") or 0),
@@ -600,9 +662,19 @@ class App:
             pv = purity.verdict(ip, floor, recs.get(ip))
             if not pv["known"]:
                 unknown_exits += 1
-            pools.append({"ip": ip, "loc": item.get("loc") or "", "count": len(nodes), "nodes": nodes,
+            rec = recs.get(ip) or {}
+            pools.append({"ip": ip, "loc": item.get("loc") or "",
+                          "colo": item.get("colo") or "", "count": len(nodes), "nodes": nodes,
                           "purity": {"known": pv["known"], "score": pv["score"],
-                                     "grade": pv["grade"], "ok": pv["ok"]}})
+                                     "grade": pv["grade"], "ok": pv["ok"],
+                                     # 详细地址：IP 本身不说明落地在哪，这几项才说明
+                                     "cc": str(rec.get("cc") or ""),
+                                     "country": str(rec.get("country") or ""),
+                                     "city": str(rec.get("city") or ""),
+                                     "org": str(rec.get("org") or ""),
+                                     "asn": rec.get("asn") or "",
+                                     "tags": list(rec.get("tags") or [])[:5],
+                                     "at": int(rec.get("ts") or 0)}})
         pools.sort(key=lambda x: (-int(x["count"]), str(x["ip"])))
         purity_sum = purity.summary(floor, recs)
         purity_sum["exits"] = len(pools)
@@ -658,6 +730,13 @@ class App:
             })
 
         fresh = ai_exitmap.freshness(exitmap) if exitmap else {"age_s": None, "stale": True}
+        # 进度：sticky 只报「第几个/共几个」，换算成百分比与剩余时间在界面侧才看得懂
+        prog = dict(self.sticky.state().get("progress") or {})
+        prog.update(progress_of(prog.get("done"), prog.get("total"), self._build_started))
+        pure_prog = {"done": self._purity_progress[0],
+                     "total": self._purity_progress[1],
+                     "ip": self._purity_progress[2]}
+        pure_prog.update(progress_of(pure_prog["done"], pure_prog["total"], self._purity_started))
         state = {
             "version": VERSION,
             "sticky": bool(self.settings.get("sticky", True)),
@@ -692,7 +771,10 @@ class App:
                 "stale": bool(fresh.get("stale", True)),
                 "age_s": fresh.get("age_s"),
                 "building": bool(self.sticky.building),
-                "progress": self.sticky.state().get("progress") or {},
+                "progress": prog,
+                # 上一次为什么失败：界面不用猜，也不用去翻 app.log
+                "last_error": self._build_error,
+                "last_error_at": self._build_error_at,
             },
             "pools": pools[:40],
             "purity": {
@@ -705,9 +787,8 @@ class App:
                 "measured_at": purity_sum["measured_at"],
                 "age_s": purity_sum["age_s"],
                 "measuring": bool(self._purity_running),
-                "progress": {"done": self._purity_progress[0],
-                             "total": self._purity_progress[1],
-                             "ip": self._purity_progress[2]},
+                "progress": pure_prog,
+                "error": self._purity_error,
                 "last": dict(self._purity_last),
             },
             "profiles": profiles,
@@ -723,7 +804,7 @@ class App:
                 "drift_alert": bool(self.settings.get("drift_alert", True)),
                 # 手改 settings.json 写成 purple 也只会变成 auto：界面只认三个值
                 "theme": self.current_theme(),
-            "lang": self.current_lang(),
+                "lang": self.current_lang(),
             },
             "fixed": list(getattr(self.settings, "fixed", []) or []),
         }
@@ -733,4 +814,4 @@ class App:
         return state
 
 
-__all__ = ["App", "VERSION"]
+__all__ = ["App", "VERSION", "progress_of"]

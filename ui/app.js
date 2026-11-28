@@ -40,20 +40,26 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.3.1',
+  sticky: true, view: 'simple', version: '0.3.2',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
-  exitmap: { exists: true, built_at: Math.floor(Date.now() / 1000) - 7300, exits: 12, nodes_ok: 55, failed: 0, v6_nodes: 4, stale: false },
+  exitmap: { exists: true, built_at: Math.floor(Date.now() / 1000) - 7300, exits: 12, nodes_ok: 55, failed: 0, v6_nodes: 4, stale: false,
+    building: false, last_error: '', last_error_at: 0,
+    progress: { done: 0, total: 0, node: '', stage: '', percent: 0, elapsed_s: 0, eta_s: 0 } },
   pools: [
-    { ip: '203.0.113.7', loc: 'SG', count: 3, nodes: ['新加坡2 | 高速专线', 'AWS新加坡05', '日本07'],
-      purity: { known: true, score: 88, grade: '极洁净', ok: true } },
-    { ip: '203.0.113.88', loc: 'JP', count: 7, nodes: ['东京01', '大阪02'],
-      purity: { known: false, score: null, grade: '', ok: true } },
+    { ip: '203.0.113.7', loc: 'SG', colo: 'SIN', count: 3, nodes: ['新加坡2 | 高速专线', 'AWS新加坡05', '日本07'],
+      purity: { known: true, score: 88, grade: '极洁净', ok: true, cc: 'SG', country: 'Singapore',
+                city: 'Singapore', org: 'Cloudflare, Inc.', asn: 13335,
+                tags: ['机房/Cloudflare'], at: Math.floor(Date.now() / 1000) - 600 } },
+    { ip: '203.0.113.88', loc: 'JP', colo: 'NRT', count: 7, nodes: ['东京01', '大阪02'],
+      purity: { known: false, score: null, grade: '', ok: true, cc: '', country: '', city: '',
+                org: '', asn: '', tags: [], at: 0 } },
   ],
   purity: { scored: 1, avg: 88, floor: 60, below: 0, unknown: 1, exits: 2,
     measured_at: Math.floor(Date.now() / 1000) - 600, age_s: 600,
-    measuring: false, progress: { done: 0, total: 0, ip: '' }, last: {} },
+    measuring: false, error: '',
+    progress: { done: 0, total: 0, ip: '', percent: 0, elapsed_s: 0, eta_s: 0 }, last: {} },
   profiles: [
     { id: 'claude-main', name: 'Claude 主号', service: 'anthropic', locked_ip: '203.0.113.7', loc: 'SG',
       pool: 3, pool_kept: 3, bind_node: '新加坡2 | 高速专线', drift_30d: 2, port: 17891,
@@ -89,6 +95,60 @@ function hostOf(u) {
   try { return new URL(String(u || '')).host || ''; } catch (e) { return ''; }
 }
 
+/* 国家编号 → 名字。界面上一律「编号 · 名字」：编号能直接对配置和日志，
+   名字是给人看的；只有编号没名字时也不装懂，就显示编号。            */
+const COUNTRY = {
+  AE: ['阿联酋', 'UAE'], AR: ['阿根廷', 'Argentina'], AT: ['奥地利', 'Austria'],
+  AU: ['澳大利亚', 'Australia'], AZ: ['阿塞拜疆', 'Azerbaijan'], BA: ['波黑', 'Bosnia'],
+  BD: ['孟加拉国', 'Bangladesh'], BE: ['比利时', 'Belgium'], BG: ['保加利亚', 'Bulgaria'],
+  BH: ['巴林', 'Bahrain'], BM: ['百慕大', 'Bermuda'], BO: ['玻利维亚', 'Bolivia'],
+  BR: ['巴西', 'Brazil'], BY: ['白俄罗斯', 'Belarus'], CA: ['加拿大', 'Canada'],
+  CH: ['瑞士', 'Switzerland'], CL: ['智利', 'Chile'], CM: ['喀麦隆', 'Cameroon'],
+  CN: ['中国', 'China'], CO: ['哥伦比亚', 'Colombia'], CR: ['哥斯达黎加', 'Costa Rica'],
+  CY: ['塞浦路斯', 'Cyprus'], CZ: ['捷克', 'Czechia'], DE: ['德国', 'Germany'],
+  DK: ['丹麦', 'Denmark'], DO: ['多米尼加', 'Dominican Rep.'], DZ: ['阿尔及利亚', 'Algeria'],
+  EC: ['厄瓜多尔', 'Ecuador'], EE: ['爱沙尼亚', 'Estonia'], EG: ['埃及', 'Egypt'],
+  ES: ['西班牙', 'Spain'], ET: ['埃塞俄比亚', 'Ethiopia'], FI: ['芬兰', 'Finland'],
+  FJ: ['斐济', 'Fiji'], FR: ['法国', 'France'], GB: ['英国', 'United Kingdom'],
+  GE: ['格鲁吉亚', 'Georgia'], GH: ['加纳', 'Ghana'], GI: ['直布罗陀', 'Gibraltar'],
+  GR: ['希腊', 'Greece'], GT: ['危地马拉', 'Guatemala'], GU: ['关岛', 'Guam'],
+  HK: ['中国香港', 'Hong Kong'], HN: ['洪都拉斯', 'Honduras'], HR: ['克罗地亚', 'Croatia'],
+  HU: ['匈牙利', 'Hungary'], ID: ['印度尼西亚', 'Indonesia'], IE: ['爱尔兰', 'Ireland'],
+  IL: ['以色列', 'Israel'], IN: ['印度', 'India'], IR: ['伊朗', 'Iran'], IS: ['冰岛', 'Iceland'],
+  IT: ['意大利', 'Italy'], JM: ['牙买加', 'Jamaica'], JO: ['约旦', 'Jordan'], JP: ['日本', 'Japan'],
+  KE: ['肯尼亚', 'Kenya'], KH: ['柬埔寨', 'Cambodia'], KR: ['韩国', 'South Korea'],
+  KW: ['科威特', 'Kuwait'], KY: ['开曼群岛', 'Cayman Is.'], KZ: ['哈萨克斯坦', 'Kazakhstan'],
+  LA: ['老挝', 'Laos'], LI: ['列支敦士登', 'Liechtenstein'], LK: ['斯里兰卡', 'Sri Lanka'],
+  LT: ['立陶宛', 'Lithuania'], LU: ['卢森堡', 'Luxembourg'], LV: ['拉脱维亚', 'Latvia'],
+  MA: ['摩洛哥', 'Morocco'], MC: ['摩纳哥', 'Monaco'], MD: ['摩尔多瓦', 'Moldova'],
+  ME: ['黑山', 'Montenegro'], MK: ['北马其顿', 'North Macedonia'], MM: ['缅甸', 'Myanmar'],
+  MN: ['蒙古', 'Mongolia'], MO: ['中国澳门', 'Macao'], MT: ['马耳他', 'Malta'],
+  MU: ['毛里求斯', 'Mauritius'], MV: ['马尔代夫', 'Maldives'], MX: ['墨西哥', 'Mexico'],
+  MY: ['马来西亚', 'Malaysia'], NG: ['尼日利亚', 'Nigeria'], NL: ['荷兰', 'Netherlands'],
+  NO: ['挪威', 'Norway'], NP: ['尼泊尔', 'Nepal'], NZ: ['新西兰', 'New Zealand'],
+  OM: ['阿曼', 'Oman'], PA: ['巴拿马', 'Panama'], PE: ['秘鲁', 'Peru'],
+  PF: ['法属波利尼西亚', 'French Polynesia'], PG: ['巴布亚新几内亚', 'Papua New Guinea'],
+  PH: ['菲律宾', 'Philippines'], PK: ['巴基斯坦', 'Pakistan'], PL: ['波兰', 'Poland'],
+  PR: ['波多黎各', 'Puerto Rico'], PT: ['葡萄牙', 'Portugal'], PY: ['巴拉圭', 'Paraguay'],
+  QA: ['卡塔尔', 'Qatar'], RE: ['留尼汪', 'Reunion'], RO: ['罗马尼亚', 'Romania'],
+  RS: ['塞尔维亚', 'Serbia'], RU: ['俄罗斯', 'Russia'], SA: ['沙特阿拉伯', 'Saudi Arabia'],
+  SC: ['塞舌尔', 'Seychelles'], SE: ['瑞典', 'Sweden'], SG: ['新加坡', 'Singapore'],
+  SI: ['斯洛文尼亚', 'Slovenia'], SK: ['斯洛伐克', 'Slovakia'], SM: ['圣马力诺', 'San Marino'],
+  SN: ['塞内加尔', 'Senegal'], SV: ['萨尔瓦多', 'El Salvador'], TH: ['泰国', 'Thailand'],
+  TN: ['突尼斯', 'Tunisia'], TR: ['土耳其', 'Turkiye'], TT: ['特立尼达和多巴哥', 'Trinidad'],
+  TW: ['中国台湾', 'Taiwan'], TZ: ['坦桑尼亚', 'Tanzania'], UA: ['乌克兰', 'Ukraine'],
+  UG: ['乌干达', 'Uganda'], US: ['美国', 'United States'], UY: ['乌拉圭', 'Uruguay'],
+  UZ: ['乌兹别克斯坦', 'Uzbekistan'], VA: ['梵蒂冈', 'Vatican'], VE: ['委内瑞拉', 'Venezuela'],
+  VG: ['英属维尔京群岛', 'BVI'], VN: ['越南', 'Vietnam'], XK: ['科索沃', 'Kosovo'],
+  ZA: ['南非', 'South Africa'],
+};
+function locText(code) {
+  const cc = String(code || '').toUpperCase();
+  if (!cc) return '';
+  const hit = COUNTRY[cc];
+  if (!hit) return cc;
+  return cc + ' · ' + (LANG === 'en' ? hit[1] : hit[0]);
+}
 /* 门槛那行得说清「数据有没有」—— 没有数据时门槛是放行的，不能写成正在生效。 */
 function purityText(pu) {
   const f = (pu && pu.floor) || 60;
@@ -107,6 +167,44 @@ function scoreText(pv) {
   if (!pv || !pv.known) return '<span class="dim">未测</span>';
   return '<span class="score' + (pv.ok ? '' : ' low') + '">' + pv.score + '</span>' +
     (pv.grade ? ' <span class="dim">' + esc(pv.grade) + '</span>' : '');
+}
+
+/* ── 进度 ─────────────────────────────────────────────
+   条只给「大概到哪了」，真正让人安心的是三个数字：已完成几个 / 已用多久 /
+   还要多久。剩余时间是按当前平均速度估的，没测完第一个就估不出来 —— 那时候
+   宁可写「还在估」，也不要编一个数字。 */
+function pct(done, total) {
+  const t = Math.max(0, Number(total) || 0);
+  const d = Math.max(0, Number(done) || 0);
+  return t ? Math.min(100, Math.round((d * 100) / t)) : 0;
+}
+function fmtSecs(s) {
+  s = Math.max(0, Math.round(Number(s) || 0));
+  if (!s) return '';
+  if (s < 60) return s + ' 秒';
+  const m = Math.floor(s / 60), r = s % 60;
+  if (m < 60) return r ? m + ' 分 ' + r + ' 秒' : m + ' 分';
+  return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
+}
+/* 一条进度：标题 + 百分比 + 条 + 一行小字。o = {title, done, total, note, elapsed_s, eta_s, spin} */
+function progressBox(o) {
+  const t = Math.max(0, Number(o.total) || 0);
+  const d = Math.min(Math.max(0, Number(o.done) || 0), t || Infinity);
+  const p = pct(d, t);
+  const meta = [];
+  if (t) meta.push('已完成 ' + d + ' / ' + t);
+  if (o.note) meta.push(o.note);
+  if (o.elapsed_s) meta.push('已用 ' + fmtSecs(o.elapsed_s));
+  if (t && d < t) meta.push(o.eta_s ? '剩余约 ' + fmtSecs(o.eta_s) : '剩余时间还在估');
+  else if (t) meta.push('收尾中');
+  return '<div class="prog">' +
+    '<div class="progTop"><span class="progTitle">' +
+      (o.spin ? '<span class="spin"></span> ' : '') + esc(o.title) + '</span>' +
+      '<span class="progPct mono">' + p + '%</span></div>' +
+    '<div class="progBar" role="progressbar" aria-valuenow="' + p + '" aria-valuemin="0" aria-valuemax="100">' +
+      '<i style="width:' + p + '%"></i></div>' +
+    '<div class="progMeta">' + meta.map(esc).join(' · ') + '</div>' +
+  '</div>';
 }
 
 /* 节点名里的国旗字符一律不显示：它是机场的营销装饰，不是信息。 */
@@ -303,6 +401,17 @@ function ipChip(ip) {
   return '<span class="ip' + (v6 ? ' v6' : '') + '">' + esc(ip) +
          (v6 ? '<i style="font-style:normal;color:var(--warn);font-size:10.5px"> v6</i>' : '') + '</span>';
 }
+/* 一个出口的「详细地址」：城市 + 归属组织/ASN + Cloudflare 入口点。
+   前两项来自纯净度数据源（没测过就没有），colo 是画像里本来就有的。 */
+function addrDetail(g) {
+  const pu = (g && g.purity) || {};
+  const out = [];
+  if (pu.city) out.push(pu.city);
+  if (pu.org) out.push(pu.org + (pu.asn ? ' · AS' + pu.asn : ''));
+  else if (pu.asn) out.push('AS' + pu.asn);
+  if (g && g.colo) out.push(g.colo);
+  return out.join(' · ');
+}
 function probeOf(p) {
   const map = (p && p.probe) || {};
   let raw = map[p.service];
@@ -323,6 +432,39 @@ function seg() {
     [['simple', '简单'], ['pro', '专业']].map(([v, t]) =>
       '<button role="tab" data-act="view" data-v="' + v + '" aria-selected="' + (view === v) + '">' + t + '</button>'
     ).join('') + '</div>';
+}
+/* 两档不是「藏几个数字」，而是两种读法：
+   简单 = 现在能不能用、下一步做什么；专业 = 端口、池子、纯净度、分锁、自洽分项各是多少。
+   同一份 state，两种答案；别在简单档里留半套技术细节，也别在专业档里删掉判断依据。 */
+const isPro = () => view === 'pro';
+function viewNote() {
+  return isPro()
+    ? '专业：端口、节点池、纯净度、分锁、自洽分项全摊开'
+    : '简单：只留状态和下一步，技术细节在「专业」里';
+}
+/* 一个账号此刻最该做的一件事。顺序就是「从零到能跑」的前置依赖。 */
+function nextStep(p) {
+  const sub = (S && S.sub) || {};
+  const em = (S && S.exitmap) || {};
+  const k = (S && S.kernel) || {};
+  const gate = (p && p.pool_gate) || {};
+  if (!sub.nodes) return { t: '还没有节点 —— 先导入一条订阅', act: 'import', label: '导入订阅' };
+  if (!em.exists) return { t: '还没测过出口 —— 测一遍才知道谁跟谁同一个 IP', act: 'build', label: '开始测绘' };
+  if (!k.running) return { t: '内核没在跑 —— 不启动它就只是看记录', act: 'kernel', label: '启动内核' };
+  if (!p.locked_ip) return { t: '还没系泊 —— 挑一个出口锁住，之后换节点不换 IP', act: 'lock', label: '锁定出口' };
+  if (gate.emptied) return { t: '门槛把这个池的节点全挡了 —— 这一轮按全放行处理', act: 'purity', label: '重测纯净度' };
+  if (p.pool <= 1) return { t: '这个出口没有同 IP 的备选节点 —— 掉线就等于换 IP', act: 'open', label: '看详情' };
+  if (p.drift_30d > 0) return { t: '30 天里漂过 ' + p.drift_30d + ' 次 —— 点开看是哪几次', act: 'open', label: '看记录' };
+  return { t: '一切正常 —— 同一出口里还有 ' + Math.max(0, (p.pool || 1) - 1) + ' 个节点可以换', act: 'open', label: '看详情' };
+}
+/* 详情页顶上的「下一步」：一句话 + 一个真能点的按钮。 */
+function nextCard(p) {
+  const n = nextStep(p);
+  return '<div class="nextCard"><div class="nx"><b>下一步</b><span>' + esc(n.t) + '</span></div>' +
+    (n.act === 'open'
+      ? '<span class="dim">同一出口内换节点看「出口」里的节点池</span>'
+      : '<button class="btn" data-act="' + esc(n.act) + '" data-id="' + esc(p.id) + '">' + esc(n.label) + '</button>') +
+    '</div>';
 }
 function toast(msg) {
   let el = $('.toast');
@@ -377,17 +519,20 @@ function renderGuard() {
 }
 
 /* ── 视图：账号 ───────────────────────────────────── */
+/* 简单档的卡：只回答三件事 —— 是哪个账号、从哪儿出去、下一步做什么。
+   端口留着（要填进工具里），池子大小与分锁数留在专业档。 */
 function card(p) {
   const svc = SERVICES[p.service] || SERVICES.custom;
   const st = probeOf(p);
   const locked = !!p.locked_ip;
   const drift = p.drift_30d > 0;
-  const meta = locked
-    ? (p.pool > 1 ? '可换 ' + p.pool + ' 个节点' : '没有同出口备选')
-    : '换节点就等于换 IP';
   const gate = p.pool_gate || {};
   const gated = locked && !gate.emptied && p.pool_kept != null && p.pool_kept < (p.pool || 0)
     ? (p.pool || 0) - p.pool_kept : 0;
+  const nx = nextStep(p);
+  const meta = locked
+    ? (p.pool > 1 ? '可换 ' + p.pool + ' 个节点' : '没有同出口备选')
+    : '换节点就等于换 IP';
   return '<button class="card" data-act="open" data-id="' + esc(p.id) + '">' +
     '<div class="row1">' +
       '<span class="badge" style="background:' + hexa(svcHue(svc.hue), .12) + ';color:' + svcHue(svc.hue) + '">' + esc(svc.glyph) + '</span>' +
@@ -399,29 +544,50 @@ function card(p) {
       '<span class="cable' + (locked ? '' : ' broken') + (locked && drift ? ' drift warn' : '') + '"></span>' +
       ipChip(p.locked_ip) +
     '</div>' +
-    '<div class="meta"><span>' + esc(meta) + '</span><span class="sep">·</span>' +
-      '<span class="' + (drift ? 'hot' : '') + '">' + (drift ? '漂移 ' + p.drift_30d + ' 次 / 30 天' : '没有漂移') + '</span>' +
-      (gated ? '<span class="sep">·</span><span class="hot">纯净度挡 ' + gated + ' 个</span>' : '') +
-      (Object.keys(p.service_locks || {}).length
-        ? '<span class="sep">·</span><span class="dim">分锁 ' + Object.keys(p.service_locks).length + ' 个服务</span>'
-        : '') + '</div>' +
+    '<div class="meta"><span>' + esc(meta) + '</span>' +
+      (drift ? '<span class="sep">·</span><span class="hot">漂移 ' + p.drift_30d + ' 次 / 30 天</span>' : '') +
+      (gated ? '<span class="sep">·</span><span class="hot">纯净度挡 ' + gated + ' 个</span>' : '') + '</div>' +
+    '<div class="nextRow"><span class="arrow" aria-hidden="true">→</span><span>' + esc(nx.t) + '</span></div>' +
   '</button>';
 }
+/* 专业档是账本：一行一个账号，横向能比的都在列里。
+   池写成 kept/total —— 门槛挡掉几个一眼看出来，不用再去详情页算。 */
 function proTable(ps) {
-  return '<div class="tcard"><table class="table"><thead><tr>' +
-    '<th>账号</th><th>服务</th><th>出口</th><th>池</th><th>端口</th><th>绑定节点</th><th>漂移</th></tr></thead><tbody>' +
+  const locked = ps.filter((p) => p.locked_ip).length;
+  const exits = (S && S.exitmap && S.exitmap.exits) || 0;
+  const nodes = (S && S.sub && S.sub.nodes) || 0;
+  const dropped = ps.reduce((n, p) => n + (((p.pool_gate || {}).dropped || []).length), 0);
+  const foot = ps.length + ' 个账号 · ' + locked + ' 个已系泊 · ' + exits + ' 个出口 · ' + nodes + ' 个节点' +
+    (dropped ? ' · 门槛挡掉 ' + dropped + ' 个节点' : '');
+  return '<div class="tcard"><div class="tscroll"><table class="table pro">' +
+    '<colgroup><col style="width:17%"><col style="width:11%"><col style="width:8%">' +
+      '<col style="width:16%"><col style="width:11%"><col style="width:8%"><col style="width:11%">' +
+      '<col style="width:7%"><col style="width:7%"><col style="width:12%"></colgroup>' +
+    '<thead><tr><th>账号</th><th>服务</th><th>端口</th><th>出口</th><th>地区</th>' +
+      '<th>池</th><th>纯净度</th><th>分锁</th><th>漂移</th><th>状态</th></tr></thead><tbody>' +
     ps.map((p) => {
       const svc = SERVICES[p.service] || SERVICES.custom;
       const st = probeOf(p);
+      const g = ((S && S.pools) || []).find((x) => x.ip === p.locked_ip) || {};
+      const total = p.locked_ip ? (p.pool || 0) : null;
+      const kept = p.pool_kept == null ? total : p.pool_kept;
+      const cut = kept != null && total != null && kept < total;
+      const nSvc = Object.keys(p.service_locks || {}).length;
       return '<tr data-act="open" data-id="' + esc(p.id) + '">' +
-        '<td>' + esc(p.name || p.id) + (st.text ? ' <span class="dim">· ' + esc(st.text) + '</span>' : '') + '</td>' +
-        '<td class="dim">' + esc(svc.label) + '</td>' +
-        '<td class="mono">' + (p.locked_ip ? esc(p.locked_ip) : '<span class="dim">未系泊</span>') + '</td>' +
-        '<td class="mono dim">' + (p.locked_ip ? (p.pool || 0) : '—') + '</td>' +
+        '<td class="ellip" title="' + esc(p.name || p.id) + '">' + esc(p.name || p.id) + '</td>' +
+        '<td class="dim nowrap">' + esc(svc.label) + '</td>' +
         '<td class="mono dim">' + (p.locked_ip ? esc(p.port) : '—') + '</td>' +
-        '<td class="dim">' + (p.bind_node ? esc(clean(p.bind_node)) : '—') + '</td>' +
-        '<td class="mono ' + (p.drift_30d ? '' : 'dim') + '">' + (p.drift_30d || 0) + '</td></tr>';
-    }).join('') + '</tbody></table></div>';
+        '<td class="mono nowrap">' + (p.locked_ip ? esc(p.locked_ip) : '<span class="dim">未系泊</span>') + '</td>' +
+        '<td class="dim nowrap">' + (p.locked_ip ? esc(locText(p.loc) || '—') : '—') + '</td>' +
+        '<td class="mono nowrap' + (cut ? ' hot' : ' dim') + '">' + (total == null ? '—' : kept + '/' + total) + '</td>' +
+        '<td class="nowrap">' + (p.locked_ip ? scoreText(g.purity) : '<span class="dim">—</span>') + '</td>' +
+        '<td class="mono ' + (nSvc ? '' : 'dim') + '">' + (nSvc || '—') + '</td>' +
+        '<td class="mono ' + (p.drift_30d ? 'hot' : 'dim') + '">' + (p.drift_30d || 0) + '</td>' +
+        '<td class="nowrap">' + (st.text ? '<i class="dot ' + st.cls + '"></i>' + esc(st.text) : '<span class="dim">—</span>') + '</td>' +
+        '</tr>';
+    }).join('') + '</tbody>' +
+    '<tfoot><tr><td colspan="10" class="dim">' + esc(foot) + '</td></tr></tfoot>' +
+    '</table></div></div>';
 }
 function emptyState() {
   const nodes = (S && S.sub && S.sub.nodes) || 0;
@@ -461,16 +627,35 @@ function emptyState() {
 function overview() {
   const ex = (S && S.exit) || {};
   const k = (S && S.kernel) || {};
+  const m = (S && S.exitmap) || {};
+  const pu = (S && S.purity) || {};
   const next = S && S.next_probe_s;
   const nextText = next == null ? '' : (next >= 60 ? Math.round(next / 60) + ' 分钟后' : Math.max(0, next) + ' 秒后');
-  return '<div class="overview">' +
-    '<span class="pill"><i class="dot ' + (k.running ? 'ok' : 'bad') + '"></i>' +
-      (k.running ? '内核运行中' : '内核未启动') + '</span>' +
-    '<span class="pill"><span>当前出口</span>' +
-      (ex.ip ? '<b class="mono">' + esc(ex.ip) + '</b>' + (ex.loc ? '<span class="dim">' + esc(ex.loc) + '</span>' : '')
-             : '<span class="dim">还不知道</span>') + '</span>' +
-    (nextText ? '<span class="pill"><span>下次巡检</span><b>' + nextText + '</b></span>' : '') +
-  '</div>';
+  const pills = [];
+  pills.push('<span class="pill"><i class="dot ' + (k.running ? 'ok' : 'bad') + '"></i>' +
+    (k.running ? '内核运行中' : '内核未启动') + '</span>');
+  pills.push('<span class="pill"><span>当前出口</span>' +
+    (ex.ip ? '<b class="mono">' + esc(ex.ip) + '</b>' + (ex.loc ? '<span class="dim">' + esc(locText(ex.loc)) + '</span>' : '')
+           : '<span class="dim">还不知道</span>') + '</span>');
+  if (nextText) pills.push('<span class="pill"><span>下次巡检</span><b>' + nextText + '</b></span>');
+  // 专业档才给画像新旧、纯净度均值、订阅规模 —— 简单档三条够了
+  if (isPro()) {
+    if (m.exists) pills.push('<span class="pill"><span>画像</span><b>' + (m.exits || 0) + ' 出口</b>' +
+      '<span class="dim">' + ago(m.built_at) + '</span></span>');
+    if (pu.scored) pills.push('<span class="pill"><span>纯净度均值</span><b>' + pu.avg +
+      '</b><span class="dim">门槛 ' + (pu.floor || 60) + '</span></span>');
+    if (S && S.sub && S.sub.nodes) pills.push('<span class="pill"><span>订阅</span><b>' + S.sub.nodes + ' 节点</b></span>');
+  }
+  // 有活在跑就顶一条进来：账号页也看得见进度，点一下跳到出口页看细节
+  if (m.building) {
+    pills.push('<span class="pill act" data-act="go-exits"><i class="dot warn"></i><span>测绘中</span><b class="mono">' +
+      pct((m.progress || {}).done, (m.progress || {}).total) + '%</b></span>');
+  }
+  if (pu.measuring) {
+    pills.push('<span class="pill act" data-act="go-exits"><i class="dot warn"></i><span>纯净度</span><b class="mono">' +
+      pct((pu.progress || {}).done, (pu.progress || {}).total) + '%</b></span>');
+  }
+  return '<div class="overview">' + pills.join('') + '</div>';
 }
 function addCard() {
   return '<button class="card add" data-act="new">' +
@@ -481,13 +666,19 @@ function viewAccounts() {
   const ps = (S && S.profiles) || [];
   if (!ps.length) return emptyState();
   const locked = ps.filter((p) => p.locked_ip).length;
+  const drifty = ps.filter((p) => p.drift_30d > 0).length;
+  const loose = ps.length - locked;
+  // 简单档的副标题只说人话：几个账号、几个锁住了、几个还没锁
+  const say = isPro()
+    ? ps.length + ' 个账号 · ' + locked + ' 个已系泊 · ' + drifty + ' 个有漂移'
+    : ps.length + ' 个账号，' + (loose ? loose + ' 个还没系泊' : '全部已系泊');
   return '<div class="page">' +
-    '<div class="head"><div><h1>账号</h1><p class="say">' + ps.length + ' 个账号 · ' + locked + ' 个已系泊</p></div>' +
-    '<div class="aside">' + seg() + '</div></div>' +
+    '<div class="head"><div><h1>账号</h1><p class="say">' + say + '</p></div>' +
+    '<div class="aside"><span class="modeNote">' + esc(viewNote()) + '</span>' + seg() + '</div></div>' +
     overview() +
-    (view === 'pro' ? proTable(ps) : '<div class="cards">' + ps.map(card).join('') + addCard() + '</div>') +
+    (isPro() ? proTable(ps) : '<div class="cards">' + ps.map(card) + addCard() + '</div>') +
     '<div class="acts">' +
-    (view === 'pro' ? '<button class="btn" data-act="new">新建账号</button>' : '') +
+    (isPro() ? '<button class="btn" data-act="new">新建账号</button>' : '') +
     '<button class="btn ghost" data-act="build">重建出口画像</button></div>' +
   '</div>';
 }
@@ -528,7 +719,7 @@ function serviceLockGroup(p) {
       '</select>' +
       '<select class="field" id="ipPick">' +
         pools.map((g) => '<option value="' + esc(g.ip) + '">' + esc(g.ip) +
-          ' · ' + esc(g.loc || '—') + ' · ' + g.count + ' 节点</option>').join('') +
+          ' · ' + esc(g.loc ? locText(g.loc) : '—') + ' · ' + g.count + ' 节点</option>').join('') +
       '</select>' +
       '<button class="btn ghost" data-act="lock-svc" data-id="' + esc(p.id) + '">锁住</button>' +
     '</span>',
@@ -557,30 +748,55 @@ function viewDetail(id) {
       '<svg viewBox="0 0 7 12" fill="none" aria-hidden="true"><path d="M6 1 1.6 6 6 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>账号</button>' +
     '<div class="head"><div><h1>' + esc(p.name || p.id) + '</h1>' +
       '<p class="say">' + esc(svc.label) + (st.text ? ' · ' + esc(st.text) : '') + '</p></div>' +
+      // 详情页也给一份视图切换：人在这里看完细节，想换回列表的样子不用先退出去
+      '<div class="aside"><span class="modeNote">' + esc(viewNote()) + '</span>' + seg() + '</div>' +
     '</div>' +
     '<div class="stat">' +
       '<div><b>' + (p.locked_ip ? esc(p.locked_ip) : '—') + '</b><span>系泊出口</span></div>' +
       '<div><b>' + (p.locked_ip ? (p.pool || 0) : 0) + '</b><span>同出口节点</span></div>' +
       '<div><b>' + (p.drift_30d || 0) + '</b><span>30 天漂移</span></div>' +
     '</div>' +
+    // 简单档先给结论：下一步做什么，一个按钮就能做
+    (isPro() ? '' : nextCard(p)) +
     (p.locked_ip && p.pool <= 1
       ? '<div class="hintbar"><i class="dot warn"></i><span>这个出口只有它自己一个节点。换节点就等于换 IP，漂移提醒会一直亮着。</span></div>'
       : '') +
     group('出口', [
-      row('锁定地址', ipChip(p.locked_ip), '服务端认的是 IP，不是节点名'),
+      row('锁定地址', (function () {
+        if (!p.locked_ip) return '<span class="dim">—</span>';
+        const g = ((S && S.pools) || []).find((x) => x.ip === p.locked_ip);
+        const detail = g ? addrDetail(g) : '';
+        return '<span class="addr"><b class="mono">' + esc(p.locked_ip) + '</b><small>' +
+          esc(detail || (g ? '详细地址还没查到 —— 点下面「测一下」' : '这个出口不在画像里')) + '</small></span>';
+      })(), 'IP 是服务端认的，下面那行是它的实际落地'),
+      row('地区', p.locked_ip ? esc(locText(p.loc) || '—') : '—', '编号是 ISO 国家码，名字是给人看的'),
       row('出口纯净度', (function () {
         if (!p.locked_ip) return '<span class="dim">—</span>';
         const g = ((S && S.pools) || []).find((x) => x.ip === p.locked_ip);
         if (!g) return '<span class="dim">这个出口不在画像里</span>';
         const gt = p.pool_gate || {};
-        if (gt.emptied) return scoreText(g.purity) + ' <span class="hot">池子被门槛滤空，本轮不生效</span>';
-        return scoreText(g.purity) +
-          (gt.dropped && gt.dropped.length ? ' <span class="dim">挡掉 ' + gt.dropped.length + ' 个节点</span>' : '');
-      })(), '低于门槛的出口不进 AI 池'),
-      row('地区', p.locked_ip ? esc(p.loc || '—') : '—'),
-      row('绑定节点', p.bind_node ? esc(clean(p.bind_node)) : '<span class="dim">未指定</span>'),
+        const measuring = !!(S && S.purity && S.purity.measuring);
+        const btn = '<button class="btn ghost" style="height:24px;font-size:11.5px;padding:0 8px" ' +
+          'data-act="purity-one" data-ip="' + esc(p.locked_ip) + '">' + (measuring ? '测量中' : '测一下') + '</button>';
+        return '<span class="rowEnd">' + scoreText(g.purity) +
+          (gt.emptied ? '<span class="hot">池子被门槛滤空，本轮不生效</span>'
+            : (gt.dropped && gt.dropped.length ? '<span class="dim">挡掉 ' + gt.dropped.length + ' 个节点</span>' : '')) +
+          btn + '</span>';
+      })(), '低于门槛的出口不进 AI 池；「测一下」只查这个出口'),
+      // 下面这几行是「凭什么」——留在专业档，简单档只给结论
+      (isPro() ? row('判定依据', (function () {
+        const g = ((S && S.pools) || []).find((x) => x.ip === p.locked_ip);
+        const tags = (g && g.purity && g.purity.tags) || [];
+        if (!p.locked_ip) return '<span class="dim">—</span>';
+        return tags.length ? esc(tags.join('、')) : '<span class="dim">还没有评分数据</span>';
+      })(), '数据源给的标记：机房、代理、住宅、落地国不一致等') : ''),
+      (isPro() ? row('绑定节点', p.bind_node ? esc(clean(p.bind_node)) : '<span class="dim">未指定</span>') : ''),
+      (!isPro() && Object.keys(p.service_locks || {}).length
+        ? row('分锁', '<span class="dim">' + Object.keys(p.service_locks).length +
+            ' 个服务走了别的出口 —— 在「专业」里改</span>')
+        : ''),
     ].join('')) +
-    serviceLockGroup(p) +
+    (isPro() ? serviceLockGroup(p) : '') +
     group('入口', [
       row('本地端口', '<span class="portRow">' + esc(p.port || '—') +
         (p.locked_ip ? ' <button class="copyPill" data-act="copy" data-t="' + esc(p.port) + '">复制</button>' : '') + '</span>',
@@ -589,7 +805,7 @@ function viewDetail(id) {
     group('可用性', row(svc.label, st.text
       ? '<span><i class="dot ' + st.cls + '"></i>' + esc(st.text) + '</span>'
       : '<span class="dim">还没探测</span>', '探针不带任何凭据')) +
-    group('环境', consistRows) +
+    (isPro() ? group('环境', consistRows) : '') +
     '<div class="acts">' +
       (p.locked_ip
         ? '<button class="btn ghost" data-act="unlock" data-id="' + esc(p.id) + '">解锁</button>'
@@ -605,39 +821,75 @@ function viewExits() {
   const m = (S && S.exitmap) || {};
   const pu = (S && S.purity) || {};
   const pools = (S && S.pools) || [];
+  /* 列宽写死 + 单行省略：五列挤在 700 px 里时，中文字被压到一列一个字，
+     表头就变成竖的 —— 那是表格布局问题，不是内容问题。 */
+  const pro = isPro();
+  /* 简单档：只看「哪些出口、在哪个国家、干不干净」——
+     节点名是排查用的，留在专业档，否则一行字挤掉三列。 */
+  const cells = (g) => '<tr>' +
+    '<td class="mono nowrap">' + esc(g.ip) + (isV6(g.ip) ? ' <span class="v6tag">v6</span>' : '') + '</td>' +
+    '<td class="dim nowrap">' + esc(g.loc ? locText(g.loc) : '—') + '</td>' +
+    (pro ? '<td class="dim ellip" title="' + esc((g.nodes || []).join('、')) + '">' +
+      esc(clean((g.nodes || []).slice(0, 2).join('、'))) + ((g.nodes || []).length > 2 ? ' 等 ' + (g.nodes || []).length + ' 个' : '') + '</td>' : '') +
+    (pro ? '<td class="nowrap">' + scoreText(g.purity) + '</td>' : '') +
+    '<td class="mono num ' + (g.count > 1 ? '' : 'dim') + '">' + g.count + '</td></tr>';
+  const span = pro ? 5 : 4;
   const rows = pools.length
-    ? pools.map((g) => '<tr>' +
-        '<td class="mono">' + esc(g.ip) + (isV6(g.ip) ? ' <span style="color:var(--warn);font-size:10.5px">v6</span>' : '') + '</td>' +
-        '<td class="dim">' + esc(g.loc || '—') + '</td>' +
-        '<td class="mono ' + (g.count > 1 ? '' : 'dim') + '">' + g.count + '</td>' +
-        '<td>' + scoreText(g.purity) + '</td>' +
-        '<td class="dim">' + esc(clean((g.nodes || []).slice(0, 2).join('、'))) + ((g.nodes || []).length > 2 ? ' 等' : '') + '</td></tr>').join('')
-    : '<tr><td colspan="5" class="dim" style="padding:26px 10px">' +
+    ? pools.map((g) => pro ? cells(g) : '<tr>' +
+        '<td class="mono nowrap">' + esc(g.ip) + (isV6(g.ip) ? ' <span class="v6tag">v6</span>' : '') + '</td>' +
+        '<td class="dim nowrap">' + esc(g.loc ? locText(g.loc) : '—') + '</td>' +
+        '<td class="nowrap">' + scoreText(g.purity) + '</td>' +
+        '<td class="mono num ' + (g.count > 1 ? '' : 'dim') + '">' + g.count + '</td></tr>').join('')
+    : '<tr><td colspan="' + span + '" class="dim" style="padding:26px 10px">' +
       ((S && S.sub && S.sub.nodes) ? '还没有画像。点右上角「重建画像」，它会逐个节点测一次出口。' : '还没有节点。先去设置里导入一条订阅。') +
       '</td></tr>';
+
+  const mp = m.progress || {};
+  const pp = pu.progress || {};
+  const bars = [];
+  if (m.building) {
+    bars.push(progressBox({ title: '正在测绘出口', spin: true, done: mp.done, total: mp.total,
+      note: mp.stage ? '正在测 ' + clean(String(mp.stage)) : '',
+      elapsed_s: mp.elapsed_s, eta_s: mp.eta_s }));
+  }
+  if (pu.measuring) {
+    bars.push(progressBox({ title: '正在量出口纯净度', spin: true, done: pp.done, total: pp.total,
+      note: pp.ip ? clean(String(pp.ip)) : '直连查，不占内核，可以继续用',
+      elapsed_s: pp.elapsed_s, eta_s: pp.eta_s }));
+  }
+  const barHtml = bars.length ? '<div class="progCard">' + bars.join('') + '</div>' : '';
+  const noNodes = !(S && S.sub && S.sub.nodes);
 
   return '<div class="page">' +
     '<div class="head"><div><h1>出口</h1>' +
       '<p class="say">' + (m.exits || 0) + ' 个不同出口 · ' + (m.nodes_ok || 0) + ' 个节点已测</p></div>' +
       '<div class="aside">' +
-        '<button class="btn ghost"' + (m.exits ? '' : ' disabled style="opacity:.4"') + ' data-act="purity">' +
-          (pu.measuring ? '<span class="spin"></span>' : '测纯净度') + '</button>' +
-        '<button class="btn"' + ((S && S.sub && S.sub.nodes) ? '' : ' disabled style="opacity:.4"') +
-          ' data-act="build">重建画像</button></div></div>' +
+        // 两个按钮都不置灰：点下去会告诉你缺什么、或者直接帮你把前置条件补上。
+        // 置灰的按钮只会让人猜「为什么不让我点」。
+        '<button class="btn ghost" data-act="purity">' +
+          (pu.measuring ? '<span class="spin"></span> 测量中' : '测纯净度') + '</button>' +
+        '<button class="btn" data-act="build">' +
+          (m.building ? '<span class="spin"></span> 测绘中' : '重建画像') + '</button></div></div>' +
+    (noNodes ? '<div class="hintbar"><i class="dot warn"></i><span>还没有节点 —— 先去设置里导入一条订阅，才有东西可测。</span></div>' : '') +
+    (m.last_error ? '<div class="hintbar"><i class="dot bad"></i><span>上次测绘没成功：' + esc(m.last_error) +
+      (m.last_error_at ? '（' + ago(m.last_error_at) + '）' : '') + '</span></div>' : '') +
+    barHtml +
     (m.stale && m.exists ? '<div class="hintbar"><i class="dot warn"></i><span>画像建于 ' + ago(m.built_at) + '。订阅换过之后池子会失真，建议重测一遍。</span></div>' : '') +
-    (pu.measuring ? '<div class="hintbar"><i class="dot warn"></i><span>' +
-      '正在量出口纯净度 ' + ((pu.progress && pu.progress.done) || 0) + '/' + ((pu.progress && pu.progress.total) || 0) +
-      '（直连查，不占内核，可以继续用）</span></div>' : '') +
     '<div class="stat">' +
       '<div><b>' + (m.exits || 0) + '</b><span>不同出口</span></div>' +
-      '<div><b>' + (m.nodes_ok || 0) + '</b><span>节点已测</span></div>' +
-      '<div><b>' + (m.v6_nodes || 0) + '</b><span>IPv6 出口</span></div>' +
+      (pro ? '<div><b>' + (m.nodes_ok || 0) + '</b><span>节点已测</span></div>' +
+             '<div><b>' + (m.v6_nodes || 0) + '</b><span>IPv6 出口</span></div>' : '') +
       '<div><b>' + (pu.scored ? (pu.avg == null ? '—' : pu.avg) : '—') + '</b><span>平均纯净度</span></div>' +
-      '<div><b>' + (pu.scored ? pu.below : '—') + '</b><span>低于门槛</span></div>' +
+      (pro ? '<div><b>' + (pu.scored ? pu.below : '—') + '</b><span>低于门槛</span></div>' : '') +
       '<div><b class="txt">' + ago(m.built_at) + '</b><span>测绘时间</span></div>' +
     '</div>' +
-    '<div class="tcard"><table class="table"><thead><tr>' +
-      '<th>出口</th><th>地区</th><th>节点</th><th>纯净度</th><th>共用</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="tcard"><div class="tscroll"><table class="table exits">' +
+      (pro
+        ? '<colgroup><col style="width:30%"><col style="width:18%"><col><col style="width:17%"><col style="width:8%"></colgroup>' +
+          '<thead><tr><th>出口</th><th>地区</th><th>节点</th><th>纯净度</th><th class="num">共用</th></tr></thead>'
+        : '<colgroup><col style="width:38%"><col style="width:26%"><col><col style="width:10%"></colgroup>' +
+          '<thead><tr><th>出口</th><th>地区</th><th>纯净度</th><th class="num">共用</th></tr></thead>') +
+      '<tbody>' + rows + '</tbody></table></div></div>' +
     '<div class="foot"><span>测绘时 Moor 独占内核，期间不要切节点。</span>' +
       '<span>IPv6 出口不进 AI 池，地址族变化等同于换国家。</span>' +
       '<span>纯净度来自 ip.net.coffee，直连查，缓存 24 小时。</span></div>' +
@@ -730,7 +982,7 @@ function viewSettings() {
     ].join('')) +
     group('浏览器自检', leakRows()) +
     group('关于', [
-      row('版本', esc((S && S.version) || '0.3.1')),
+      row('版本', esc((S && S.version) || '0.3.2')),
       row('数据', '全部在本机 <span class="v dim">data/</span>'),
       row('遥测', '零'),
     ].join('')) +
@@ -850,6 +1102,11 @@ function doLockSvc(id) {
   const service = (s && s.value) || '';
   const ip = (i && i.value) || '';
   if (!service || !ip) { toast('先选服务和出口'); return; }
+  const p = findProfile(id) || {};
+  if (p.locked_ip && ip === p.locked_ip) {
+    toast('这个 IP 就是主出口 —— 分锁要挑一个不同的出口');
+    return;
+  }
   const label = (SERVICES[service] || {}).label || service;
   act(() => post('/api/lock', { id, ip, service }), label + ' 已锁到 ' + ip);
 }
@@ -857,8 +1114,22 @@ function doUnlockSvc(id, service) {
   const label = (SERVICES[service] || {}).label || service;
   act(() => post('/api/unlock', { id, service, why: '用户解除分锁' }), label + ' 已改回主出口');
 }
+/* 点按钮不该只是「失败了」：缺订阅就带你去导入，内核没起就先把它拉起来。 */
 function doBuild() {
-  act(() => post('/api/build'), '开始测绘出口…');
+  const m = (S && S.exitmap) || {};
+  if (m.building) { toast('画像正在重建 —— 等这一轮跑完再点'); return; }
+  if (!((S && S.sub && S.sub.nodes) || 0)) {
+    toast('先导入一条订阅 —— 没有节点就没法测绘');
+    go('settings');
+    return;
+  }
+  const start = () => act(() => post('/api/build'), '开始测绘出口…');
+  if (!(S && S.kernel && S.kernel.running)) {
+    toast('内核没启动，先启动内核再测绘');
+    act(() => post('/api/kernel', { on: true }).then(() => setTimeout(start, 1500)), '正在启动内核…');
+    return;
+  }
+  start();
 }
 function doNew() {
   openSheet({ kind: 'new', name: '', service: 'anthropic' });
@@ -870,7 +1141,24 @@ function doDel(id) {
     text: '只删这个账号的系泊记录与端口，订阅和节点都不动。' });
 }
 function doConsist(id) { act(() => post('/api/consist', { id }), '检查完成'); }
-function doPurity() { act(() => post('/api/purity'), '开始测出口纯净度…'); }
+/* 只测一个出口：详情页点「测一下」。force 让它真的去问一次，不吃 24 小时缓存。 */
+function doPurityOne(ip) {
+  const pu = (S && S.purity) || {};
+  if (!ip) return;
+  if (pu.measuring) { toast('纯净度正在测 —— 等这一轮跑完'); return; }
+  act(() => post('/api/purity', { ip: ip, force: true }), '这个出口测完了');
+}
+function doPurity() {
+  const pu = (S && S.purity) || {};
+  const m = (S && S.exitmap) || {};
+  if (pu.measuring) { toast('正在量纯净度 —— 等这一轮跑完'); return; }
+  if (!m.exits) {
+    toast(m.building ? '画像还在测绘，等它出来再测纯净度' : '先重建出口画像 —— 没有出口就没有可评分的目标');
+    if (!m.building) go('exits');
+    return;
+  }
+  act(() => post('/api/purity'), '开始测出口纯净度…');
+}
 /* 退出之后服务就没了，轮询会一直失败。所以先把页面换成一句话，
    并把 quitting 立起来 —— 不然 4 秒后 load() 会把整页重绘回旧数据。 */
 function doQuit() {
@@ -902,8 +1190,10 @@ document.addEventListener('click', (e) => {
   else if (a === 'back')   go('accounts');
   else if (a === 'view') {
     const v = el.getAttribute('data-v');
-    view = v; render();
+    view = v;
     post('/api/view', { view: v }).catch(() => {});
+    // 在详情页里换视图：直接回列表，不然「切了没反应」—— 列表才是视图的样子
+    if (route === 'detail') go('accounts'); else render();
   }
   else if (a === 'theme') {
     const v = el.getAttribute('data-v') || 'auto';
@@ -925,10 +1215,13 @@ document.addEventListener('click', (e) => {
   else if (a === 'lock-svc')   doLockSvc(id);
   else if (a === 'unlock-svc') doUnlockSvc(id, el.getAttribute('data-svc') || '');
   else if (a === 'build')  doBuild();
+  else if (a === 'kernel') act(() => post('/api/kernel', { on: true }), '内核已启动');
+  else if (a === 'go-exits') go('exits');
   else if (a === 'new')    doNew();
   else if (a === 'del')    doDel(id);
   else if (a === 'consist') doConsist(id || active);
   else if (a === 'purity')  doPurity();
+  else if (a === 'purity-one') doPurityOne(el.getAttribute('data-ip') || '');
   else if (a === 'quit')    doQuit();
   else if (a === 'leak')    doLeak();
   else if (a === 'fix')    doFix(id || active, el.getAttribute('data-a'));
@@ -946,6 +1239,15 @@ document.addEventListener('click', (e) => {
     const u = $('#subUrl');
     const url = (u && u.value || '').trim();
     if (!url) { toast('还没填链接'); return; }
+    // 换订阅会把旧画像作废：出口池是按旧节点测的，系泊的 IP 未必还在新订阅里。
+    // 这是不可逆的（旧画像只能重测），所以先拦一次。
+    const old = (S && S.exitmap) || {};
+    if (old.exists) {
+      const locked = ((S && S.profiles) || []).filter((p) => p.locked_ip).length;
+      if (!window.confirm('换订阅之后旧画像会失真：现在的 ' + (old.exits || 0) + ' 个出口是按旧节点测的，' +
+        '换完要重测一遍。' + (locked ? '\n' + locked + ' 个已系泊的账号可能找不到原来的出口 IP。' : '') +
+        '\n\n继续导入？')) return;
+    }
     const fbEl = $('#subFallbacks');
     const fallbacks = ((fbEl && fbEl.value) || '').split('\n').map((s) => s.trim()).filter(Boolean);
     busy = true; renderSheet();

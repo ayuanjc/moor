@@ -221,6 +221,8 @@ a{color:var(--accent);text-decoration:none}
 .table th{
   text-align:left;font-weight:500;font-size:11.5px;color:var(--ink3);text-transform:uppercase;
   letter-spacing:.04em;padding:0 10px 8px;
+  /* 中文字被挤窄会一个字一行，表头就成了竖的 —— 一律不许换行 */
+  white-space:nowrap;
 }
 .table td{padding:10px;border-top:1px solid var(--line);vertical-align:middle}
 .table tbody tr[data-act]{cursor:pointer}
@@ -229,6 +231,19 @@ a{color:var(--accent);text-decoration:none}
 .table .mono{font-family:var(--mono);font-size:12.5px}
 .table .dim{color:var(--ink3)}
 .tcard{background:var(--card);border:1px solid var(--line2);border-radius:var(--r);padding:15px 7px 7px}
+/* 列多的表：定宽 + 单行省略，宁可省略也不要把表头挤成竖排。
+   窗口再窄也只在卡片里横向滚动，不把整页顶宽。 */
+.tscroll{overflow-x:auto}
+.table.exits{table-layout:fixed;min-width:560px}
+.table.exits td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table .nowrap{white-space:nowrap}
+.table .num{text-align:right}
+.v6tag{color:var(--warn);font-size:10.5px;font-style:normal}
+/* 锁定地址：IP 一行，详细地址一行，右对齐不换行 */
+.addr{display:flex;flex-direction:column;align-items:flex-end;gap:2px;text-align:right;min-width:0}
+.addr b{font-family:var(--mono);font-size:12.5px}
+.addr small{font-size:11.5px;color:var(--ink3);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowEnd{display:inline-flex;align-items:center;gap:8px}
 
 /* 按钮 */
 .btn{
@@ -258,6 +273,25 @@ a{color:var(--accent);text-decoration:none}
   border-radius:var(--r);padding:14px 16px;margin-bottom:18px;font-size:13px;color:var(--ink2);
 }
 .hintbar .dot{margin-top:6px}
+
+/* 进度：条给感觉，数字给判断。两样都有，人才不用猜。 */
+.progCard{
+  background:var(--card);border:1px solid var(--line2);border-radius:var(--r);
+  padding:14px 16px;margin-bottom:14px;display:grid;gap:14px;
+}
+.prog{display:grid;gap:8px}
+.progTop{display:flex;align-items:center;gap:10px;font-size:13px;min-width:0}
+.progTitle{
+  display:flex;align-items:center;gap:7px;color:var(--ink);font-weight:500;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.progPct{margin-left:auto;flex:none;font-size:12px;color:var(--ink2)}
+.progBar{height:6px;border-radius:980px;background:var(--seg-bg);overflow:hidden}
+.progBar i{
+  display:block;height:100%;width:0;border-radius:980px;background:var(--accent);
+  transition:width .4s var(--ease);
+}
+.progMeta{font-size:11.5px;color:var(--ink3);line-height:1.5}
 
 .foot{margin-top:34px;font-size:11.5px;color:var(--ink3);display:flex;gap:14px}
 .foot a{color:var(--ink3)}
@@ -343,6 +377,9 @@ textarea.field{height:auto;min-height:72px;padding:11px 14px;line-height:1.55;re
 .pill b{font-weight:500;color:var(--ink)}
 .pill .mono{font-family:var(--mono);font-size:12px;letter-spacing:.005em}
 .pill .dim{color:var(--ink3)}
+/* 状态条里的进度药丸可以点：跳到出口页看细节 */
+.pill.act{cursor:pointer}
+.pill.act:hover{border-color:var(--accent);background:var(--accent-dim)}
 
 /* 缆绳两端：左边是本地端口（入口），右边是出口 IP */
 .port{font-family:var(--mono);font-size:11.5px;color:var(--ink3);flex:none;letter-spacing:.01em}
@@ -427,3 +464,25 @@ select.field{
 }
 .bye b{font-size:19px;font-weight:600;letter-spacing:-.015em}
 .bye span{font-size:13px;color:var(--ink2);line-height:1.6;max-width:34ch}
+
+/* ── 两档视图：简单看结论，专业看依据 ─────────────── */
+.modeNote{font-size:11.5px;color:var(--ink3);margin-right:12px;white-space:nowrap}
+.card .nextRow{
+  display:flex;align-items:baseline;gap:7px;margin-top:11px;padding-top:10px;
+  border-top:1px dashed var(--line);font-size:12px;color:var(--ink2);text-align:left;line-height:1.5;
+}
+.card .nextRow .arrow{color:var(--accent);flex:none;font-size:12.5px}
+.nextCard{
+  display:flex;align-items:center;gap:16px;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:14px 16px;margin:0 0 14px;
+}
+.nextCard .nx{display:flex;flex-direction:column;gap:3px;min-width:0}
+.nextCard .nx b{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3)}
+.nextCard .nx span{font-size:13px;color:var(--ink);line-height:1.55}
+.nextCard .btn{margin-left:auto;flex:none}
+.table.pro{table-layout:fixed;min-width:860px}
+.table.pro td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.table tfoot td{padding:11px 12px;border-top:1px solid var(--line);font-size:11.5px}
+@media (max-width:900px){ .modeNote{display:none} }
+

@@ -196,6 +196,12 @@ def score(info: dict[str, Any], expect_cc: str = "") -> dict[str, Any]:
         "is_hosting": is_hosting,
         "mismatch": mismatch,
         "trust": trust,
+        # 详细地址用：数据源回包里带的国家名/城市/归属组织。少任何一项都不影响评分，
+        # 只是界面上那一行少一段字，所以统一转成空串而不是缺键。
+        "country": str(loc.get("country") or ""),
+        "city": str(loc.get("city") or ""),
+        "org": str(asn.get("org") or comp.get("name") or ""),
+        "asn": asn.get("asn"),
         "src": str(info.get("_src") or ""),
         "via": str(info.get("via") or ""),
         "ts": time.time(),

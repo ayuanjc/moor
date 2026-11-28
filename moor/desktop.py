@@ -164,9 +164,9 @@ class Window:
             return None
 
     def _icon(self):
-        """assets/ 里那张品牌图标。打包后会跟着 ui/ bin/ 一起拷到 exe 旁边。"""
-        path = paths.ROOT / "assets" / ICON
-        return str(path) if path.exists() else None
+        """assets/ 里那张品牌图标（和托盘、任务栏同一份）。打包时跟着拷到 exe 旁边。"""
+        from . import brand
+        return brand.icon_path() or None
 
     def _notify_closed(self, *_args) -> None:
         with self._lock:

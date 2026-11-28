@@ -235,8 +235,10 @@ def _make_handler(app):
                 ok, note = app.build_exitmap()
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/purity":
-                # 纯净度是直连查的，不占内核：随时可以重测
-                ok, note = app.measure_purity(force=_flag(body.get("force", False)))
+                # 纯净度是直连查的，不占内核：随时可以重测。带 ip = 只测这一个出口
+                one = str(body.get("ip") or "").strip()
+                ok, note = app.measure_purity(force=_flag(body.get("force", False)),
+                                              ips=[one] if one else None)
                 return self._ok(note) if ok else self._fail(note)
             if path == "/api/consist":
                 return self._json({"ok": True, "consist": app.consist(str(body.get("id") or "")),

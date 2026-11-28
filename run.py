@@ -12,7 +12,7 @@ import sys
 import threading
 import webbrowser
 
-from moor import desktop, logger, singleinstance
+from moor import brand, desktop, logger, singleinstance
 from moor.app import App
 from moor.tray import Tray
 from moor.webui import serve
@@ -50,6 +50,10 @@ def main() -> int:
                 webbrowser.open(url)
         else:
             log.info("界面在原生窗口里：%s", url)
+            # 源码模式下窗口默认挂着 python.exe 的图标 —— 窗口建出来后换成品牌图标，
+            # 任务栏和 Alt-Tab 才认得是 Moor。失败只是图标不对，不影响使用。
+            threading.Thread(target=brand.apply_window_icon, args=(desktop.TITLE,),
+                             name="moor-icon", daemon=True).start()
 
     def request_quit() -> None:
         # 托盘菜单、界面按钮、关窗口最后都走到这里：先停界面服务，再关窗口。
