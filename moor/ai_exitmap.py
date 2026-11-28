@@ -29,13 +29,24 @@ log = logging.getLogger("ai_exitmap")
 VERSION = 1
 EXITMAP = DATA / "ai_exitmap.json"
 
-# 依次尝试：cloudflare 最稳；chatgpt/claude 的 trace 是同一套边缘节点，
-# 某个域名被地区策略挡住时还能靠另一个拿到出口。
+# 依次尝试：**AI 服务的 trace 排最前**。
+# 真机实测（2026-11，cat.cn-ping.com 101 节点）：同一个节点对 claude.ai 与
+# chatgpt.com 走 IPv6 出口、对 www.cloudflare.com 走 IPv4 出口，两个地址族是
+# 两个不同的公网 IP（日本-IEPL 01 = v6 2602:faa8:… / v4 154.64.226.148）。
+# 也就是说用 cloudflare 测出来的地址根本不是 Claude 记住的地址，画像会白做。
+# 谁先答用谁，并且把用的是哪个端点记进 exits[ip]["source"]。
 TRACE_URLS = (
-    "https://www.cloudflare.com/cdn-cgi/trace",
-    "https://chatgpt.com/cdn-cgi/trace",
     "https://claude.ai/cdn-cgi/trace",
+    "https://chatgpt.com/cdn-cgi/trace",
+    "https://www.cloudflare.com/cdn-cgi/trace",
 )
+
+# 服务 → trace 端点。要问「某个服务看到的出口是多少」时按这张表取。
+SERVICE_TRACE = {
+    "anthropic": "https://claude.ai/cdn-cgi/trace",
+    "openai": "https://chatgpt.com/cdn-cgi/trace",
+    "cloudflare": "https://www.cloudflare.com/cdn-cgi/trace",
+}
 
 # 切换 selector 后给内核的稳定时间。太短会读到上一个节点的出口，
 # 这正是「同 IP 组里出现不该出现的节点」的成因。
@@ -55,11 +66,16 @@ def parse_trace(text: str) -> dict[str, str]:
     return out
 
 
-def trace_exit(port: int, timeout: float = 6.0) -> dict[str, str] | None:
-    """经本地混合端口问一次出口。失败返回 None（这个节点本轮跳过）。"""
+def trace_exit(port: int, timeout: float = 6.0, service: str = "") -> dict[str, str] | None:
+    """经本地混合端口问一次出口。失败返回 None（这个节点本轮跳过）。
+
+    service 给定时只问那一个端点（"anthropic" / "openai" / "cloudflare"），
+    用来取「这个服务眼里的出口」；留空则按 TRACE_URLS 依次试。
+    """
     proxies = {"http": f"http://127.0.0.1:{port}",
                "https": f"http://127.0.0.1:{port}"}
-    for url in TRACE_URLS:
+    urls = (SERVICE_TRACE[service],) if service in SERVICE_TRACE else TRACE_URLS
+    for url in urls:
         try:
             with requests.Session() as s:
                 s.trust_env = False
@@ -126,6 +142,7 @@ def build(nodes: Iterable[str], api: Any, port: int, *, group: str,
                 "ip": ip,
                 "loc": str(info.get("loc") or "").upper(),
                 "colo": str(info.get("colo") or "").upper(),
+                "source": str(info.get("source") or ""),
                 "nodes": [],
             }
         ent["nodes"].append(name)

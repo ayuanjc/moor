@@ -95,11 +95,11 @@ class Sticky:
         ip = str((info or {}).get("ip") or "")
         if ip:
             out["exit"] = info
-        if ip and ai_exitmap.is_v6(ip) and self._v6_notified != ip:
-            self._v6_notified = ip
+        # IPv6 出口只是标注，不算故障：双栈机场上 claude.ai / chatgpt.com 这类
+        # 域名本来就优先走 v6，那个地址往往比 v4 更固定。真正要报警的是「同一个
+        # 档案的出口 IP 变了」，那由下面的 note_exit 漂移检测负责。
+        if ip and ai_exitmap.is_v6(ip):
             out["v6"] = True
-            self._notify("出口是 IPv6",
-                         ip + " —— 地址族一变多数服务会当成新设备，建议换 IPv4 出口的节点重锁")
 
         interval_s = self.interval()
         touched = False
