@@ -50,7 +50,10 @@ class FindBrowserTest(unittest.TestCase):
         env = {"PROGRAMFILES": "C:/PF", "LOCALAPPDATA": ""}
         kind, exe = launch.find_browser("win32", exists=lambda p: p.endswith("chrome.exe"), env=env)
         self.assertEqual(kind, "Chrome")
-        self.assertEqual(Path(exe).parts[:2], ("C:\\", "PF"))
+        # Path('C:/PF/...') 在 POSIX 上按 / 切（parts[0] == 'C:'），在 Windows 上
+        # 才是 ('C:\\', 'PF') —— 断言不能依赖宿主怎么解析盘符。
+        self.assertTrue(exe.replace("\\", "/").startswith("C:/PF/"), exe)
+        self.assertTrue(exe.lower().endswith("chrome.exe"), exe)
 
     def test_nothing_found(self):
         self.assertEqual(launch.find_browser("linux", exists=lambda p: False, env={}), ("", ""))
