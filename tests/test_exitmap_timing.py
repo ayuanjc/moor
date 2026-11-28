@@ -224,7 +224,8 @@ class ConfirmSwitchTest(unittest.TestCase):
         out, wall = self._build(api, settle=0.5)
         self.assertEqual(out["nodes_ok"], 3)
         self.assertGreater(api.polls, 0)               # 真的问了
-        self.assertLess(out["timing"]["settle_ms"], 150)   # 远小于 3 × 500
+        # 时间断言只证明「比盲等便宜」，不钉具体毫秒：CI 上 sleep 粒度不可控
+        self.assertLess(out["timing"]["settle_ms"], 250)   # 远小于 3 × 500
         self.assertLess(wall, 0.6)
 
     def test_polls_until_the_group_reports_the_new_node(self) -> None:
@@ -232,7 +233,9 @@ class ConfirmSwitchTest(unittest.TestCase):
         out, _ = self._build(api, nodes=("a",), settle=0.5)
         self.assertEqual(out["nodes_ok"], 1)
         self.assertGreaterEqual(api.polls, 4)          # 3 次旧值 + 至少 1 次新值
-        self.assertLess(out["timing"]["settle_ms"], 200)
+        # 3 次轮询的睡眠一共 70ms，但 runner 上实测到过 218ms；
+        # 断言只要求「明显比等满 500ms 便宜」，别跟机器速度较劲
+        self.assertLess(out["timing"]["settle_ms"], 400)
 
     def test_unconfirmed_switch_waits_the_whole_budget(self) -> None:
         out, _ = self._build(_StubbornApi(), nodes=("a",), settle=0.2)
