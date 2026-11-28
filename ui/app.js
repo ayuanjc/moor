@@ -78,6 +78,7 @@ let sample = false;
 let busy = false;        // 有动作在飞
 let sheet = null;        // { kind, id, name, service, text }
 let timer = null;
+let quitting = false;     // 已经点了退出：别再轮询、别再重绘
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -724,6 +725,8 @@ function viewSettings() {
     group('常驻', [
       autostartRow(S && S.autostart),
       row('托盘', '右键图标退出', '无窗口模式：没有控制台，也没有任务栏按钮'),
+      // macOS 没有托盘、打包后也没有控制台：界面上必须留一个出口，否则只能任务管理器
+      row('退出', '<button class="btn ghost" data-act="quit">退出 Moor</button>', '内核会一起停掉'),
     ].join('')) +
     group('浏览器自检', leakRows()) +
     group('关于', [
@@ -868,6 +871,19 @@ function doDel(id) {
 }
 function doConsist(id) { act(() => post('/api/consist', { id }), '检查完成'); }
 function doPurity() { act(() => post('/api/purity'), '开始测出口纯净度…'); }
+/* 退出之后服务就没了，轮询会一直失败。所以先把页面换成一句话，
+   并把 quitting 立起来 —— 不然 4 秒后 load() 会把整页重绘回旧数据。 */
+function doQuit() {
+  if (busy) return;
+  const ask = LANG === 'en' ? 'Quit Moor? The kernel stops and this page disconnects.'
+                            : '退出 Moor？内核会停，界面会断开。';
+  if (!window.confirm(ask)) return;
+  quitting = true;
+  clearTimeout(timer);
+  post('/api/quit').catch(() => {});
+  document.body.innerHTML = '<div class="bye"><b>Moor 已退出</b>' +
+    '<span>内核已停，可以关掉这个标签页。要重新用就再打开 Moor。</span></div>';
+}
 function doFix(id, action) {
   act(() => post('/api/consist/apply', { id, action }), action === 'align_tz' ? '时区已对齐' : '已还原');
 }
@@ -913,6 +929,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'del')    doDel(id);
   else if (a === 'consist') doConsist(id || active);
   else if (a === 'purity')  doPurity();
+  else if (a === 'quit')    doQuit();
   else if (a === 'leak')    doLeak();
   else if (a === 'fix')    doFix(id || active, el.getAttribute('data-a'));
   else if (a === 'import') openSheet({ kind: 'import', text: '' });
@@ -975,6 +992,7 @@ document.addEventListener('keydown', (e) => {
 
 /* ── 轮询 ─────────────────────────────────────────── */
 async function load() {
+  if (quitting) return;
   try {
     const r = await fetch('/api/state', { cache: 'no-store' });
     if (!r.ok) throw new Error('http ' + r.status);

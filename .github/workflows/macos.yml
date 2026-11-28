@@ -1,0 +1,52 @@
+name: macos
+
+# 在 Apple 的 runner 上打 Moor.app 并发到 Release。
+# 为什么不本地打：PyInstaller 不交叉编译，Windows 上出不了 .app。
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "arm64 = Apple Silicon（macos-14）；x64 = Intel（macos-13）"
+        type: choice
+        default: arm64
+        options: [arm64, x64]
+
+permissions:
+  contents: write        # gh release upload 要用
+
+jobs:
+  build:
+    runs-on: ${{ inputs.arch == 'x64' && 'macos-13' || 'macos-14' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests pyyaml pyinstaller pytest
+
+      - name: 先跑测试（打包前拦住明显的手误）
+        run: python -m pytest tests -q
+
+      - name: 打包
+        run: python tools/build_macos.py
+
+      - name: 留一份 artifact（release 上传失败也能拿到）
+        uses: actions/upload-artifact@v4
+        with:
+          name: moor-macos-${{ inputs.arch }}
+          path: |
+            release/*.zip
+            release/*.sha256
+
+      - name: 传到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v0.3.0 release/*.zip release/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view v0.3.0 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'

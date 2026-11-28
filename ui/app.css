@@ -418,3 +418,12 @@ select.field{
 /* 卡片底行：窄的时候整段换行，不把「2 次 / 30 天」从中间劈开 */
 .meta{flex-wrap:wrap;row-gap:2px}
 .meta > span{white-space:nowrap}
+
+/* 点了「退出 Moor」之后剩下的就是一页话：没有轮询、没有重绘 */
+.bye{
+  min-height:100vh;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:10px;padding:40px 24px;text-align:center;
+  background:var(--paper);color:var(--ink);animation:none;
+}
+.bye b{font-size:19px;font-weight:600;letter-spacing:-.015em}
+.bye span{font-size:13px;color:var(--ink2);line-height:1.6;max-width:34ch}

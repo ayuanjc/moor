@@ -75,8 +75,8 @@ def main() -> int:
         '  2. 出口 → 重建画像（逐个节点测真实出口，约两分钟）\n'
         '  3. 账号 → 新建 → 锁定当前出口\n\n'
         '数据都在这份目录的 data/ 里，整个文件夹可以拷走。\n'
-        '退出：右键托盘图标 → 退出 Moor（没有托盘时，浏览器里无法退出，\n'
-        '      用任务管理器结束 Moor.exe；日志在 data/logs/app.log）。\n',
+        '退出：右键托盘图标 → 退出 Moor；或者在界面里 设置 → 常驻 → 退出 Moor\n'
+        '      （没有托盘的环境只剩界面这条路；日志在 data/logs/app.log）。\n',
         encoding='utf-8')
     size = sum(f.stat().st_size for f in APP.rglob('*') if f.is_file())
     print('DONE', APP, '%.1f MB' % (size / 1048576.0))

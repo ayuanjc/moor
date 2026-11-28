@@ -169,7 +169,12 @@
     "天前": "d ago",
     "建于": "built",
     "分": "pts",
-    "个不同出口": "distinct exits"
+    "个不同出口": "distinct exits",
+    "退出 Moor": "Quit Moor",
+    "内核会一起停掉": "the kernel stops with it",
+    "Moor 已退出": "Moor has quit",
+    "内核已停，可以关掉这个标签页。要重新用就再打开 Moor。":
+      "The kernel is stopped, so you can close this tab. Open Moor again to start over."
   };
 
   // 动态句子：数字/名字在句子里，整句查不到表，用规则。
