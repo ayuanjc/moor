@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       arch:
-        description: "arm64 = Apple Silicon（macos-14）；x64 = Intel（macos-13）"
+        description: "arm64 = Apple Silicon；x64 = Intel"
         type: choice
         default: arm64
         options: [arm64, x64]
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.arch == 'x64' && 'macos-13' || 'macos-14' }}
+    runs-on: ${{ inputs.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
