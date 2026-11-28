@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" role="img" aria-label="Moor">
+  <circle cx="10.6" cy="24" r="5.2" fill="#1d1d1f"/>
+  <path d="M18.2 24h11.6" stroke="#86868b" stroke-width="2.6" stroke-dasharray="2.8 4.2" stroke-linecap="round"/>
+  <circle cx="37.4" cy="24" r="5.2" fill="none" stroke="#0071e3" stroke-width="3.2"/>
+</svg>
