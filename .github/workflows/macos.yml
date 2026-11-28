@@ -76,5 +76,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload v0.3.0 release/*.zip release/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
-          gh release view v0.3.0 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+          # 版本号从 moor/__init__.py 读，别在 yml 里写死 —— 写死过一次，
+          # 0.3.1 的包被 --clobber 塞进了 v0.3.0 那个 release。
+          VER=$(python -c "import re,pathlib;print(re.search(r'__version__ = .([0-9.]+).', pathlib.Path('moor/__init__.py').read_text()).group(1))")
+          TAG="v$VER"
+          echo "版本 $VER → $TAG"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/*.zip release/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+          else
+            echo "::error::release $TAG 还不存在。先 gh release create $TAG，再重跑这个 workflow。"
+            echo "（包已经在 artifact 里了：moor-macos-${{ inputs.arch }}）"
+            exit 1
+          fi
