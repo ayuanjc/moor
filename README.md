@@ -111,8 +111,12 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-**下载**：[Releases](https://github.com/ayuanjc/moor/releases) 里取 `Moor-0.3.0-win64.zip`，
-解开双击 `Moor.exe` 就能用 —— 内核与地理数据都已随包，不需要装 Python。
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases) 里取 `Moor-0.3.0-win64.zip`（Windows）
+或 `Moor-0.3.0-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
+内核与地理数据都已随包，不需要装 Python。
+
+macOS 包没做 Apple 开发者签名：**第一次要右键 → 打开 → 再点「打开」**。
+那边没有托盘图标，退出走「设置 → 常驻 → 退出 Moor」。
 
 从源码跑只依赖 Python 3.9+ 与一个 mihomo 内核（`bin/mihomo.exe`，仓库不收录，从
 [Releases](https://github.com/MetaCubeX/mihomo/releases) 取 `windows-amd64` 版，

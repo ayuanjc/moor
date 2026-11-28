@@ -42,7 +42,15 @@ GEO_FILES = (
     ("country.mmdb", "country.mmdb", True),
 )
 
-VERSION = __import__("moor").__version__
+def _version():
+    """别 import moor：脚本在 tools/ 下跑，sys.path[0] 是 tools/，会 ModuleNotFoundError。"""
+    for line in (ROOT / "moor" / "__init__.py").read_text(encoding="utf-8").splitlines():
+        if line.startswith("__version__"):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return "0.0.0"
+
+
+VERSION = _version()
 
 
 def say(msg):

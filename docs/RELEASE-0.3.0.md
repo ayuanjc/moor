@@ -5,8 +5,14 @@
 
 ## 下载
 
-- **Moor-0.3.0-win64.zip**（46.6 MB）—— 解开双击 `Moor.exe`，内核与地理数据都在包里，不需要装 Python。
-- 校验：`Moor-0.3.0-win64.zip.sha256`
+- **Moor-0.3.0-win64.zip**（46.6 MB）—— Windows。解开双击 `Moor.exe`，内核与地理数据都在包里，不需要装 Python。
+- **Moor-0.3.0-macos-arm64.zip** —— macOS（Apple Silicon）。解开双击 `Moor.app`；包没有 Apple 开发者签名，
+  **第一次要在 Finder 里右键 → 打开 → 再点「打开」**（或 `xattr -dr com.apple.quarantine Moor.app`）。
+- 校验：同目录的 `.sha256`（每个包一份）。
+
+macOS 版的两点不同：没有托盘图标，**退出走「设置 → 常驻 → 退出 Moor」**；
+数据在 `Moor.app/Contents/MacOS/data/`，放只读位置时会自动改用 `~/Library/Application Support/Moor/data`。
+Intel 机器用 `.github/workflows/macos.yml` 选 `x64` 再打一次（`macos-15-intel`），本版只发了 arm64。
 
 ## 这一版做了什么
 
