@@ -22,7 +22,7 @@ DEFAULTS: dict[str, Any] = {
     # 抢输的一方用户看到的是「网全断了」，而他并不知道是谁干的。
     "mixed_port": 17991,
     "controller_port": 17992,
-    "ui_port": 7900,
+    "ui_port": 7911,   # 7900 常被 mihomo 的 DNS 监听占着（VPNTray 就占了）
     "secret": "",
     "kernel_path": "",
     "sub_url": "",
