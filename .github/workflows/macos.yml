@@ -36,6 +36,34 @@ jobs:
       - name: 打包
         run: python tools/build_macos.py
 
+      - name: 冒烟（在 runner 上真跑一次 .app）
+        env:
+          MOOR_NO_TRAY: "1"
+        run: |
+          ./dist/Moor.app/Contents/MacOS/Moor --quiet &
+          APP_PID=$!
+          STATE="$RUNNER_TEMP/state.json"
+          for i in $(seq 1 45); do
+            if curl -sf http://127.0.0.1:7911/api/state -o "$STATE"; then break; fi
+            sleep 1
+          done
+          head -c 200 "$STATE" || true
+          echo
+          python - "$STATE" <<'PY'
+          import json, sys
+          raw = open(sys.argv[1], "r", encoding="utf-8").read()
+          body = json.loads(raw)
+          assert body.get("ok") is True, body
+          state = body["state"]
+          ver = state["version"]
+          assert ver.count(".") == 2, ver
+          print("冒烟通过：Moor", ver, "共", len(state), "个 state 字段")
+          PY
+          curl -sf -X POST http://127.0.0.1:7911/api/quit || true
+          sleep 3
+          kill "$APP_PID" 2>/dev/null || true
+          tail -c 1500 "dist/Moor.app/Contents/MacOS/data/logs/app.log" || true
+
       - name: 留一份 artifact（release 上传失败也能拿到）
         uses: actions/upload-artifact@v4
         with:

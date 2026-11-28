@@ -18,6 +18,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -148,6 +149,21 @@ def inside(app):
     return app / "Contents" / "MacOS"
 
 
+def stamp(app):
+    """Info.plist 的版本号默认是 0.0.0，Finder 里看着像没版本的东西。"""
+    info = app / "Contents" / "Info.plist"
+    try:
+        with info.open("rb") as fh:
+            data = plistlib.load(fh)
+        data["CFBundleShortVersionString"] = VERSION
+        data["CFBundleVersion"] = VERSION
+        with info.open("wb") as fh:
+            plistlib.dump(data, fh)
+        say("Info.plist 版本 -> %s" % VERSION)
+    except (OSError, ValueError) as exc:
+        say("改 Info.plist 失败（不影响运行）：%s" % exc)
+
+
 def finish(app):
     home = inside(app)
     for name in ("ui", "bin"):
@@ -156,6 +172,7 @@ def finish(app):
             shutil.rmtree(dst)
         shutil.copytree(ROOT / name, dst)
     (home / "首次使用.txt").write_text(INTRO, encoding="utf-8")
+    stamp(app)
     # arm64 上未签名的二进制根本不会被加载；--deep 连内嵌的 Python 框架一起签
     run(["codesign", "--force", "--deep", "--sign", "-", str(app)])
     run(["codesign", "--verify", "--deep", "--strict", str(app)])
