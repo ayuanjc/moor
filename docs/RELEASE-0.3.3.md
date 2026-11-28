@@ -17,7 +17,13 @@ Windows 包校验：
 fd2401b6a8d8bc069afb36c7c557b839b5e07afdd9f45cfddac85fffdd219157  Moor-0.3.3-win64.zip
 ```
 
-macOS 包由 GitHub Actions 的 macos runner 构建，资产名 `Moor-0.3.3-macos-arm64.zip`，校验值见同名 `.sha256`。
+```
+7a9c3a44af5f0cfcaf632a2361c7060520723b0427582d8d91139eed9f7c55e9  Moor-0.3.3-macos-arm64.zip
+```
+
+macOS 包由 GitHub Actions 的 macos runner 构建（arm64）：CI 里先跑一遍全量测试再打包，
+并在 runner 上真起了一次 .app 冒烟（`/api/state` 通、`/api/quit` 正常退出）。
+第一次打开要右键 → 打开 → 再点「打开」绕过 Gatekeeper。
 
 ## 这一版新增
 

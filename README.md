@@ -139,7 +139,7 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 ## 4. 安装与运行
 
 **下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.3.3) 里取 `Moor-0.3.3-win64.zip`（Windows x64）
-或 `Moor-0.3.2-macos-arm64.zip`（macOS / Apple Silicon，mac 包暂时停在 0.3.2），解开双击就能用 ——
+或 `Moor-0.3.3-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
 
 > 这一版的重点是把「锁定 IP」后面那一步补上：详情页「怎么用」可以一键开专用浏览器窗口，
