@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import pathlib
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from moor import menu, tray  # noqa: E402
+from moor import menu, tray  # noqa: E402  # noqa: E402
 
 ROWS = [("open", "打开界面", "window"),
         ("dir", "打开数据目录", "folder"),
@@ -185,6 +186,48 @@ class TrayRowsTest(unittest.TestCase):
             fake_cls.return_value.show.return_value = "quit"
             t._menu()
         self.assertTrue(t._close.called)
+
+    def test_menu_passes_cursor_position(self):
+        t = tray.Tray()
+        t._hwnd = 0
+        with mock.patch.object(tray, "TrayMenu") as fake_cls, \
+                mock.patch.object(tray, "_cursor_pos", return_value=(120, 340)):
+            fake_cls.return_value.show.return_value = ""
+            t._menu()
+        fake_cls.return_value.show.assert_called_once_with(0, 120, 340)
+
+    def test_menu_survives_show_error(self):
+        t = tray.Tray()
+        t._hwnd = 0
+        t._close = mock.Mock()
+        with mock.patch.object(tray, "TrayMenu") as fake_cls:
+            fake_cls.return_value.show.side_effect = OSError("gdi 挂了")
+            t._menu()      # 不该抛，也不该误触发任何动作
+        self.assertFalse(t._close.called)
+
+    def test_legacy_menu_noop_off_windows(self):
+        t = tray.Tray()
+        with mock.patch.object(tray, "IS_WIN", False):
+            t._menu_legacy()   # POSIX 上没有 USER32，直接返回
+
+
+class CursorPosTest(unittest.TestCase):
+    """`_cursor_pos()` 是唯一碰 wintypes 的地方 —— CI 在 macOS 上跑到过 NameError。"""
+
+    def test_returns_pair(self):
+        xy = tray._cursor_pos()
+        self.assertEqual(len(xy), 2)
+        self.assertTrue(all(isinstance(v, int) for v in xy))
+
+    def test_zero_off_windows(self):
+        with mock.patch.object(tray, "IS_WIN", False):
+            self.assertEqual(tray._cursor_pos(), (0, 0))
+
+    def test_no_module_level_wintypes(self):
+        src = pathlib.Path(tray.__file__).read_text(encoding="utf-8")
+        for line in src.splitlines():
+            if line.startswith("from ctypes import wintypes") or line.startswith("import wintypes"):
+                self.fail("wintypes 不能在模块顶层导入：" + line)
 
 
 if __name__ == "__main__":

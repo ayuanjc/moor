@@ -55,4 +55,4 @@ Intel 机器用 `.github/workflows/macos.yml` 选 `x64` 再打一次（`macos-15
 
 sha256 见同目录的 `.sha256` 文件。
 
-测试：`378 passed, 4 skipped`（`python -m pytest tests -q`，约 100 秒）。
+测试：`384 passed, 4 skipped`（`python -m pytest tests -q`，约 101 秒）。

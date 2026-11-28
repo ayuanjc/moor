@@ -52,6 +52,20 @@ NIIF_INFO = 0x1
 
 ERROR_CLASS_ALREADY_EXISTS = 1410
 
+
+def _cursor_pos() -> tuple[int, int]:
+    """鼠标现在在哪（屏幕坐标）。非 Windows 回 (0, 0)。
+
+    单独抽出来是为了不在 POSIX 上碰到 `wintypes`（那边根本没有这个模块），
+    菜单的分发逻辑才能在没有 Windows 的机器上照样被测试覆盖。
+    """
+    if not IS_WIN:
+        return (0, 0)
+    from ctypes import wintypes as wt
+    pts = wt.POINT()
+    ctypes.windll.user32.GetCursorPos(ctypes.byref(pts))
+    return (int(pts.x), int(pts.y))
+
 if IS_WIN:
     from ctypes import wintypes
 
@@ -378,9 +392,8 @@ class Tray:
         menu = TrayMenu(self._rows(), title="Moor " + __version__, subtitle=self._subtitle())
         self._menu_obj = menu
         try:
-            pts = wintypes.POINT()
-            USER32.GetCursorPos(ctypes.byref(pts))
-            key = menu.show(self._hwnd, pts.x, pts.y)
+            x, y = _cursor_pos()
+            key = menu.show(self._hwnd, x, y)
         except Exception as e:  # noqa: BLE001
             log.warning("菜单出错：%s", e)
             key = ""
@@ -394,6 +407,8 @@ class Tray:
             self._close()
 
     def _menu_legacy(self) -> None:
+        if not IS_WIN:
+            return
         try:
             hmenu = USER32.CreatePopupMenu()
             USER32.AppendMenuW(hmenu, MF_STRING, self.ID_OPEN, "打开界面")
