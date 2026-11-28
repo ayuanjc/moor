@@ -160,6 +160,11 @@ def can_self_update(frozen: bool | None = None, platform: str | None = None) -> 
     return frozen and platform.startswith("win")
 
 
+def _win(path: Any) -> str:
+    """给 bat 里的路径：Windows 只认反斜杠，POSIX 上拼出来的 "/" 要在这里换掉。"""
+    return str(path).replace("/", "\\")
+
+
 def install_script(zip_path: Any, target: Any) -> str:
     """等 Moor 退出 → 解压 → 覆盖 → 重新打开。**在 Moor 自己退出之后**才会跑。"""
     zip_path = Path(zip_path)
@@ -176,11 +181,11 @@ def install_script(zip_path: Any, target: Any) -> str:
         "  goto wait",
         ")",
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath \'%s\' -DestinationPath \'%s\' -Force"'
-        % (zip_path, tmp),
+        % (_win(zip_path), _win(tmp)),
         'powershell -NoProfile -ExecutionPolicy Bypass -Command "Copy-Item -Path \'%s\\*\' -Destination \'%s\' -Recurse -Force"'
-        % (tmp, target),
-        'rmdir /s /q "%s" 2>nul' % tmp,
-        'start "" "%s"' % (target / "Moor.exe"),
+        % (_win(tmp), _win(target)),
+        'rmdir /s /q "%s" 2>nul' % _win(tmp),
+        'start "" "%s"' % _win(target / "Moor.exe"),
         'del "%~f0"',
     ]
     return "\r\n".join(lines) + "\r\n"

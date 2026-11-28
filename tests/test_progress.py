@@ -127,8 +127,12 @@ class GuardTest(Harness):
         self.assertIn("找不到内核", why)
 
     def test_refuses_without_nodes(self):
-        self.app.nodes = lambda: []
-        ok, why = self.app.build_exitmap()
+        # 内核必须"存在"，否则先撞到"找不到内核"那条守门（CI 上没有 bin/）
+        fake = Path(self.tmp.name) / "mihomo.exe"
+        fake.write_bytes(b"")
+        with mock.patch.object(paths, "MIHOMO", fake):
+            self.app.nodes = lambda: []
+            ok, why = self.app.build_exitmap()
         self.assertFalse(ok)
         self.assertIn("先导入订阅", why)
 
