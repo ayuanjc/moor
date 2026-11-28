@@ -43,7 +43,10 @@
 
 ## 升级注意
 
-- 数据目录没变：`%LOCALAPPDATA%\Moor`。旧的 `data/` 直接可用，`settings.json` 会自动补齐新键（`retry_interval` / `sub_fallbacks` / `sub_used` / `autostart` / `theme` / `lang`）。
+- **数据还在 exe 旁边**：解压到哪个目录，`data/` 就跟着哪个目录（绿色软件，整个文件夹可以拷走）。
+  建议解到桌面、文档、`D:\` 这类可写位置；万一放在 `C:\Program Files` 这类不可写的地方，
+  Moor 会自动改用 `%LOCALAPPDATA%\Moor\data`，并在界面上写明改到了哪里，不会静默丢数据。
+- 从 0.2.0 预览版升级：把旧目录里的 `data/` 整个拷到新目录旁边即可，`settings.json` 会自动补齐新键（`retry_interval` / `sub_fallbacks` / `sub_used` / `autostart` / `theme` / `lang`）。
 - 端口规则变了：现在按 `port_base` 单调分配、已发端口保留。升级后请打开界面看一眼每个账号的「本地端口」，把外部工具里填的端口对一次。
 - 从 0.2.0 预览版升级：先在旧版托盘（或任务管理器）里退出 Moor，否则单实例会把它当成"已经在运行"，双击只会把旧界面拉出来。
 
