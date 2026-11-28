@@ -1,0 +1,7 @@
+name: ping
+on: workflow_dispatch
+jobs:
+  u:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hello && uname -a
