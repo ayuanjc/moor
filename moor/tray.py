@@ -16,7 +16,8 @@ import threading
 import time
 import webbrowser
 
-from . import paths
+from . import __version__, paths
+from .menu import WM_DRAWITEM, WM_MEASUREITEM, TrayMenu
 
 log = logging.getLogger("tray")
 
@@ -161,10 +162,14 @@ class Tray:
     CLASS_NAME = "MoorTrayWindow"
     OPEN_DEBOUNCE_S = 0.8
 
-    def __init__(self, url="", tip: str = "Moor", on_quit=None) -> None:
+    def __init__(self, url="", tip: str = "Moor", on_quit=None, on_open=None,
+                 status=None) -> None:
         self.url = url                     # str 或 callable
         self.tip = tip
         self.on_quit = on_quit
+        self.on_open = on_open             # 有原生窗口时优先叫它，其次才开浏览器
+        self.status = status               # 菜单副标题：callable -> str
+        self._menu_obj = None              # 正在显示的自绘菜单（绘制回调要找它）
         self._hwnd = 0
         self._nid = None
         self._icon = 0
@@ -214,6 +219,12 @@ class Tray:
         if now - self._last_open < self.OPEN_DEBOUNCE_S:
             return
         self._last_open = now
+        if callable(self.on_open):
+            try:
+                if self.on_open():
+                    return
+            except Exception as e:  # noqa: BLE001
+                log.warning("叫窗口失败，改开浏览器：%s", e)
         url = self.url() if callable(self.url) else self.url
         if not url:
             return
@@ -345,7 +356,44 @@ class Tray:
         except Exception as e:  # noqa: BLE001
             log.warning("摘托盘图标失败：%s", e)
 
+    def _rows(self):
+        """菜单内容。自绘与回退共用这一份，改文案只改这里。"""
+        return [("open", "打开界面", "window"),
+                ("dir", "打开数据目录", "folder"),
+                None,
+                ("quit", "退出 Moor", "power")]
+
+    def _subtitle(self) -> str:
+        cb = self.status
+        if not callable(cb):
+            return str(self.tip or "")
+        try:
+            return str(cb() or "")
+        except Exception as e:  # noqa: BLE001
+            log.warning("取菜单副标题失败：%s", e)
+            return ""
+
     def _menu(self) -> None:
+        """右键菜单：自绘（moor/menu.py），画不出来就回退系统样式。"""
+        menu = TrayMenu(self._rows(), title="Moor " + __version__, subtitle=self._subtitle())
+        self._menu_obj = menu
+        try:
+            pts = wintypes.POINT()
+            USER32.GetCursorPos(ctypes.byref(pts))
+            key = menu.show(self._hwnd, pts.x, pts.y)
+        except Exception as e:  # noqa: BLE001
+            log.warning("菜单出错：%s", e)
+            key = ""
+        finally:
+            self._menu_obj = None
+        if key == "open":
+            self.open_ui()
+        elif key == "dir":
+            self.open_data_dir()
+        elif key == "quit":
+            self._close()
+
+    def _menu_legacy(self) -> None:
         try:
             hmenu = USER32.CreatePopupMenu()
             USER32.AppendMenuW(hmenu, MF_STRING, self.ID_OPEN, "打开界面")
@@ -372,6 +420,10 @@ class Tray:
             self._close()
 
     def _wndproc(self, hwnd, msg, wparam, lparam):
+        if msg in (WM_MEASUREITEM, WM_DRAWITEM):
+            menu = self._menu_obj
+            if menu is not None and menu.handle(msg, int(lparam or 0)):
+                return 1
         if self._taskbar_msg and msg == self._taskbar_msg:
             # Explorer 换了新任务栏：图标没了，重新加一次（NIM_ADD 在这里是安全的，
             # 旧的一次随 explorer 一起消失了）。

@@ -128,17 +128,54 @@ def ensure_geo():
             say("跳过 %s：%s" % (name, exc))
 
 
+def ensure_icns():
+    """assets/moor.ico 是 Windows 用的；macOS 的 PyInstaller 只认 .icns。
+
+    用 tools/make_icon.py 生成的那几张 PNG 拼 iconset，再交给系统自带的
+    iconutil —— 仓库里就不用存二进制 .icns 了。
+    """
+    icns = ROOT / "assets" / "moor.icns"
+    if icns.exists() and icns.stat().st_size > 1024:
+        say("已有图标：%s" % icns.name)
+        return icns
+    src = {s: ROOT / "assets" / ("moor-%d.png" % s) for s in (16, 32, 64, 128, 256, 512, 1024)}
+    missing = [p.name for p in src.values() if not p.exists()]
+    if missing:
+        say("跳过图标（缺源文件 %s：先用 python tools/make_icon.py 生成）" % ", ".join(missing))
+        return None
+    iconset = ROOT / "build" / "moor.iconset"
+    if iconset.exists():
+        shutil.rmtree(iconset)
+    iconset.mkdir(parents=True)
+    plan = ((16, "icon_16x16.png"), (32, "icon_16x16@2x.png"), (32, "icon_32x32.png"),
+            (64, "icon_32x32@2x.png"), (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
+            (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
+            (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png"))
+    for size, name in plan:
+        shutil.copyfile(src[size], iconset / name)
+    try:
+        run(["iconutil", "-c", "icns", str(iconset), "-o", str(icns)])
+    except subprocess.CalledProcessError as exc:
+        say("iconutil 失败（不影响功能，只是默认图标）：%s" % exc)
+        return None
+    return icns
+
+
 def build_app():
     app = DIST / "Moor.app"
     if app.exists():
         shutil.rmtree(app)
-    run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-         "--onedir", "--windowed", "--name", "Moor",
-         "--osx-bundle-identifier", "io.github.ayuanjc.moor",
-         "--distpath", str(DIST), "--workpath", str(ROOT / "build"),
-         "--specpath", str(ROOT / "build"),
-         "--hidden-import", "yaml", "--hidden-import", "requests",
-         "run.py"])
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+           "--onedir", "--windowed", "--name", "Moor",
+           "--osx-bundle-identifier", "io.github.ayuanjc.moor",
+           "--distpath", str(DIST), "--workpath", str(ROOT / "build"),
+           "--specpath", str(ROOT / "build"),
+           "--hidden-import", "yaml", "--hidden-import", "requests",
+           "--collect-all", "webview", "--hidden-import", "clr_loader"]
+    icns = ensure_icns()
+    if icns is not None:
+        cmd += ["--icon", str(icns)]
+    run(cmd + ["run.py"])
     if not app.exists():
         raise SystemExit("PyInstaller 没产出 Moor.app，看看上面的日志")
     return app
@@ -166,7 +203,7 @@ def stamp(app):
 
 def finish(app):
     home = inside(app)
-    for name in ("ui", "bin"):
+    for name in ("ui", "bin", "assets"):
         dst = home / name
         if dst.exists():
             shutil.rmtree(dst)

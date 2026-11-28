@@ -262,6 +262,17 @@ def _make_handler(app):
             if path == "/api/autostart":
                 ok, note = app.set_autostart(_flag(body.get("on", True)))
                 return self._ok(note) if ok else self._fail(note)
+            if path == "/api/focus":
+                # 第二次双击 Moor 时用它把已有窗口叫到前面；没有窗口就回 shown=false，
+                # 调用方（singleinstance.focus_existing）再退回开浏览器
+                cb = getattr(app, "ui_focus", None)
+                shown = False
+                if callable(cb):
+                    try:
+                        shown = bool(cb())
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("叫窗口失败：%s", e)
+                return self._json({"ok": True, "shown": shown})
             if path == "/api/quit":
                 # 无窗口 + 托盘失效时的唯一出口：回完这一句再关界面服务
                 app.request_quit()

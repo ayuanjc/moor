@@ -7,7 +7,7 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-1d1d1f">
-  <img alt="version" src="https://img.shields.io/badge/version-v0.3.0-0071e3">
+  <img alt="version" src="https://img.shields.io/badge/version-v0.3.1-0071e3">
   <img alt="target" src="https://img.shields.io/badge/target-Windows%20%7C%20macOS-6e6e73">
   <img alt="telemetry" src="https://img.shields.io/badge/telemetry-none-34c759">
 </p>
@@ -29,8 +29,9 @@ Claude、ChatGPT、Gemini 上同时持有多个账号时，每个账号在服务
 | **输出** | 每个账号绑定一个出口 IP；换节点只允许在池内换，出池即拒绝 |
 | **数据** | 全部保存在本机 `data/`，零遥测 |
 
-当前版本 **v0.3**：托盘常驻（无控制台窗口、第二次双击不起第二个进程）、出口纯净度硬门槛、
-一个档案按服务分别系泊、macOS / Linux 可运行；界面补齐暗色与中英文。`GET /api/state` 的字段
+当前版本 **v0.3.1**：界面是一个**独立窗口**（WebView2 / WKWebView，不再是浏览器标签）、托盘右键菜单
+自绘、托盘常驻（无控制台窗口、第二次双击不起第二个进程）、出口纯净度硬门槛、一个档案按服务分别系泊、
+macOS / Linux 可运行；界面补齐暗色与中英文。`GET /api/state` 的字段
 只增不改 —— v0.2 的契约没有被破坏，旧数据目录可以直接升上来。
 
 ---
@@ -111,9 +112,11 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-**下载**：[Releases](https://github.com/ayuanjc/moor/releases) 里取 `Moor-0.3.0-win64.zip`（Windows）
-或 `Moor-0.3.0-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases) 里取 `Moor-0.3.1-win64.zip`（Windows）
+或 `Moor-0.3.1-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
+
+从源码跑需要 `pip install pyyaml requests pywebview`；没有 pywebview 时界面会退回浏览器，功能一样。
 
 macOS 包没做 Apple 开发者签名：**第一次要右键 → 打开 → 再点「打开」**。
 那边没有托盘图标，退出走「设置 → 常驻 → 退出 Moor」。
@@ -249,6 +252,9 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | v0.3.0 | 暗色模式：全量样式改走 CSS token，`settings.theme`（auto/light/dark）+ `POST /api/theme` + 设置页「外观」 | ✅ 已发布 |
 | v0.3.0 | 界面语言：`settings.lang`（auto/zh/en）+ `POST /api/lang` + 设置页「语言」，英文靠整句替换（`ui/i18n.js`） | ✅ 已发布 |
 | v0.3.0 | Windows 以外平台：`paths.app_data_dir()` / `kernel_exe_name()` / `kernel.spawn_flags()` 收口平台差异，`lsof`/`ss`/`os.kill`/可执行位分派，`disguise` 去顶层 `winreg` 并加 POSIX 指纹与 `.sh` 启动脚本 | ✅ 已发布（Windows 包；macOS / Linux 从源码跑，未在真机验证过内核） |
+| v0.3.1 | 原生窗口：`moor/desktop.py`（pywebview + WebView2/WKWebView，单实例聚焦，缺依赖回退浏览器）+ `POST /api/focus` | ✅ 已发布 |
+| v0.3.1 | 自绘托盘菜单：`moor/menu.py`（owner-draw GDI，标题行带状态副标题、线条图标、圆角高亮、跟系统明暗；异常回退系统菜单） | ✅ 已发布 |
+| v0.3.1 | 品牌图标：`tools/make_icon.py`（纯 Python SDF 画标 + PNG-in-ICO，无 Pillow）→ 窗口图标 / exe 图标 / macOS .icns | ✅ 已发布 |
 | v0.4 | 漂移历史与曲线（托盘、开机自启、暗色、i18n、跨平台已在 v0.3.0 落地） | 计划中 |
 | v0.4 | 多平台打包（Windows / macOS）与自动更新 | 计划中 |
 

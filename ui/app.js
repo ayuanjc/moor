@@ -40,7 +40,7 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.3.0',
+  sticky: true, view: 'simple', version: '0.3.1',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
@@ -730,7 +730,7 @@ function viewSettings() {
     ].join('')) +
     group('浏览器自检', leakRows()) +
     group('关于', [
-      row('版本', esc((S && S.version) || '0.3.0')),
+      row('版本', esc((S && S.version) || '0.3.1')),
       row('数据', '全部在本机 <span class="v dim">data/</span>'),
       row('遥测', '零'),
     ].join('')) +

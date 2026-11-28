@@ -59,8 +59,10 @@ def main() -> int:
          '--distpath', str(DIST), '--workpath', str(ROOT / 'build'),
          '--specpath', str(ROOT / 'build'),
          '--hidden-import', 'yaml', '--hidden-import', 'requests',
+         '--collect-all', 'webview', '--hidden-import', 'clr_loader',
+         '--hidden-import', 'pythonnet', '--icon', str(ROOT / 'assets' / 'moor.ico'),
          'run.py'])
-    for name in ('ui', 'bin'):
+    for name in ('ui', 'bin', 'assets'):
         dst = APP / name
         if dst.exists():
             shutil.rmtree(dst)
@@ -68,7 +70,8 @@ def main() -> int:
     (APP / '首次使用.txt').write_text(
         'Moor ' + VERSION + '\n'
         '================================\n\n'
-        '双击 Moor.exe。浏览器会自动打开，右下角通知区域出现 Moor 图标。\n'
+        '双击 Moor.exe：会打开一个独立的 Moor 窗口（不是浏览器），\n'
+        '右下角通知区域同时出现 Moor 图标。\n'
         '双击第二次不会开第二个进程 —— 会把已经在跑的那个界面叫出来。\n\n'
         '第一次进来三步：\n'
         '  1. 设置 → 导入 / 更换，粘一条机场订阅链接\n'

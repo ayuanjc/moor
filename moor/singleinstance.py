@@ -161,17 +161,40 @@ def browser_url(port: int = 0, timeout: float = 0.8) -> str:
     return ""
 
 
+def focus_ui(url: str = "", timeout: float = 1.5) -> bool:
+    """请已经在跑的那个 Moor 把自己的窗口叫到前面。它没有原生窗口就回 False。"""
+    if not url:
+        return False
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url.rstrip("/") + "/api/focus", data=b"{}", method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(4096).decode("utf-8", "replace") or "{}")
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(isinstance(data, dict) and data.get("shown"))
+
+
 def focus_existing() -> str:
-    """第二次启动时调用：把已经在跑的那个界面叫出来，返回拉起的地址。"""
+    """第二次启动时调用：把已经在跑的那个界面叫出来，返回它的地址。
+
+    原生窗口模式优先让它自己 show（浏览器里再开一个标签是重复的界面）；
+    叫不动（没窗口 / 老版本）才退回开浏览器。
+    """
     import webbrowser
 
     url = browser_url()
-    if url:
-        try:
-            webbrowser.open(url)
-        except Exception as e:  # noqa: BLE001
-            log.warning("打不开浏览器：%s", e)
+    if not url:
+        return ""
+    if focus_ui(url):
+        log.info("已把在跑的窗口叫到前面")
+        return url
+    try:
+        webbrowser.open(url)
+    except Exception as e:  # noqa: BLE001
+        log.warning("打不开浏览器：%s", e)
     return url
 
 
-__all__ = ["Instance", "default_name", "browser_url", "focus_existing"]
+__all__ = ["Instance", "default_name", "browser_url", "focus_ui", "focus_existing"]

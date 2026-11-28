@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -46,6 +46,7 @@ class App:
             ports=self._listener_ports)
         self.ui_notify = None       # run.py 装好托盘后指向 Tray.notify
         self.quit_hook = None       # run.py 装好界面服务后指向 httpd.shutdown
+        self.ui_focus = None        # run.py 有原生窗口时指向 Window.show
         self._lock = threading.RLock()
         # 内核独占：_work 是给别人看的标志，_work_lock 才是真正的椅子。
         # 以前是「先看 _work 再等，然后 _work = True」，两步之间没有原子性，
@@ -146,6 +147,24 @@ class App:
             self.kernel.stop()
         except Exception as e:  # noqa: BLE001
             log.warning("停止内核失败: %s", e)
+
+    def menu_status(self) -> str:
+        """托盘菜单的副标题：一眼看出内核在不在、有几个账号系泊了。"""
+        try:
+            view = self.state_view()
+        except Exception as e:  # noqa: BLE001
+            log.info("取菜单状态失败：%s", e)
+            return ""
+        kernel = view.get("kernel") or {}
+        profs = view.get("profiles") or []
+        parts = ["内核" + ("运行中" if kernel.get("running") else "未运行")]
+        if profs:
+            locked = sum(1 for p in profs if p.get("locked_ip"))
+            parts.append("%d 个账号 · %d 个已系泊" % (len(profs), locked))
+        ip = str(view.get("exit") or "")
+        if ip:
+            parts.append(ip)
+        return " · ".join(parts)
 
     def request_quit(self) -> None:
         """退出请求统一走这里：托盘菜单和 POST /api/quit 都关界面服务，主线程收尾。"""

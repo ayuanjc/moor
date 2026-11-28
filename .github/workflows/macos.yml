@@ -28,7 +28,7 @@ jobs:
       - name: 装依赖
         run: |
           python -m pip install --upgrade pip
-          python -m pip install requests pyyaml pyinstaller pytest
+          python -m pip install requests pyyaml pyinstaller pytest pywebview
 
       - name: 先跑测试（打包前拦住明显的手误）
         run: python -m pytest tests -q
