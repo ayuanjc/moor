@@ -56,4 +56,5 @@ SHA-256 见同名 `.sha256` 文件，或本页末尾。
 
 ```
 fc88ae4c10a0062c1c7b19b08a0e9a22b8140d765095de750d865585cfebae48  Moor-0.4.2-win64.zip
+ce2039cefbeb1f9f6ee9a84275eddf766ce622f038d8c3ff08dfc25866a98522  Moor-0.4.2-macos-arm64.zip
 ```
