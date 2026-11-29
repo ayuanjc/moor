@@ -16,7 +16,7 @@
 
 ```
 d019426a8b3b7f6eaf80821fb11627cb558873f27a8282b25dda823316b53aa2  Moor-0.4.0-win64.zip
-MACOS_SHA  Moor-0.4.0-macos-arm64.zip
+4c70bc159ec3c5fa9e1ac4662df6ccd3b0f49de731b761fdba83bb3f7de20fda  Moor-0.4.0-macos-arm64.zip
 ```
 
 ## 这一版新增
