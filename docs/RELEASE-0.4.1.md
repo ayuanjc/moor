@@ -17,7 +17,7 @@
 
 ```
 716765cc1648d3dc25f42bdb43439306c0bcf37d7ef419437865fc70ce38d341  Moor-0.4.1-win64.zip
-MAC_SHA  Moor-0.4.1-macos-arm64.zip
+77f16640570f8fa51eb8cc81a3ebff789aeb063c05b92e476398456b14947dc5  Moor-0.4.1-macos-arm64.zip
 ```
 
 ## 这一版修的四条
