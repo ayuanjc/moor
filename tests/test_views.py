@@ -80,7 +80,7 @@ class ProModeTest(unittest.TestCase):
 class DetailModeTest(unittest.TestCase):
     def test_simple_detail_shows_next_card_and_hides_consistency(self):
         d = body("viewDetail", "viewExits")
-        self.assertIn("(isPro() ? '' : nextCard(p))", d)
+        self.assertIn("(isPro() ? '' : nextCard(p, true))", d)
         self.assertIn("(isPro() ? group('环境', consistRows) : '')", d)
         self.assertIn("(isPro() ? serviceLockGroup(p) : '')", d)
 

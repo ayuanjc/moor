@@ -40,7 +40,7 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.4.0',
+  sticky: true, view: 'simple', version: '0.4.1',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
@@ -81,7 +81,7 @@ const MOCK = {
   ],
   settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
   autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
-  update: { current: '0.4.0', latest: '0.3.3', available: false, page: '', asset: '',
+  update: { current: '0.4.1', latest: '0.3.3', available: false, page: '', asset: '',
     asset_size: 0, checked_at: 0, checking: false, can_apply: true, auto: true, error: '', note: '' },
 };
 
@@ -465,20 +465,36 @@ function nextStep(p) {
   if (!p.locked_ip) return { t: '还没锁定 —— 挑一个出口锁住，之后换节点不换 IP', act: 'lock', label: '锁定 IP' };
   if (gate.emptied) return { t: '门槛把这个池的节点全挡了 —— 这一轮按全放行处理', act: 'purity', label: '重测纯净度' };
   if (p.pool <= 1) return { t: '这个出口没有同 IP 的备选节点 —— 掉线就等于换 IP', act: 'open', label: '看详情' };
-  if (p.drift_30d > 0) return { t: '30 天里漂过 ' + p.drift_30d + ' 次 —— 点开看是哪几次', act: 'open', label: '看记录' };
-  // 锁好、池子够、没漂移 —— 剩下的唯一问题是：到底有没有流量走过来。
-  // 这一步以前没人教，新手会以为「一切正常」就等于在用。
-  if (!p.in_use) return { t: '出口锁好了，但端口上还没有流量 —— 用下面「怎么用」把它接上', act: 'open', label: '看详情' };
-  return { t: '一切正常 —— 同一出口里还有 ' + Math.max(0, (p.pool || 1) - 1) + ' 个节点可以换', act: 'open', label: '看详情' };
+  // 「接上了没有」要排在「漂没漂」前面：漂移说的是这条路变过，可这条路压根没通时，
+  // 先修哪条是明确的。in_use 是瞬时连接数，配合 in_use_ago 才分得清「没接上」和「接上了但这会儿闲着」。
+  if (!p.in_use && p.in_use_ago == null) {
+    return { t: '出口锁好了，但端口上还没有流量 —— 用「怎么用」把它接上',
+             act: 'use', kind: 'browser', label: '打开专用窗口' };
+  }
+  if (p.drift_30d > 0) {
+    return { t: '30 天里漂过 ' + p.drift_30d + ' 次 —— 看下面的「漂移记录」',
+             act: 'open', label: '看记录', hint: '下面「漂移记录」里有每一次的时间和当时走的节点' };
+  }
+  return { t: '一切正常 —— 同一出口里还有 ' + Math.max(0, (p.pool || 1) - 1) + ' 个节点可以换',
+           act: 'open', label: '看详情', hint: '要看分项就往下翻，或者切到「专业」' };
+}
+/* 「多久以前」：in_use_ago 是秒数，不是时间戳。 */
+function seenText(sec) {
+  if (sec == null) return '';
+  if (sec < 90) return '一分钟内';
+  if (sec < 5400) return Math.round(sec / 60) + ' 分钟前';
+  if (sec < 172800) return Math.round(sec / 3600) + ' 小时前';
+  return Math.round(sec / 86400) + ' 天前';
 }
 /* 详情页顶上的「下一步」：一句话 + 一个真能点的按钮。 */
-function nextCard(p) {
+function nextCard(p, inDetail) {
   const n = nextStep(p);
-  return '<div class="nextCard"><div class="nx"><b>下一步</b><span>' + esc(n.t) + '</span></div>' +
-    (n.act === 'open'
-      ? '<span class="dim">同一出口内换节点看「出口」里的节点池</span>'
-      : '<button class="btn" data-act="' + esc(n.act) + '" data-id="' + esc(p.id) + '">' + esc(n.label) + '</button>') +
-    '</div>';
+  // 详情页里再给一个「看详情 / 点开看」的按钮是死循环：用户已经在这里了。
+  const right = n.act === 'open'
+    ? '<span class="dim">' + esc((inDetail && n.hint) || '同一出口内换节点看「出口」里的节点池') + '</span>'
+    : '<button class="btn" data-act="' + esc(n.act) + '" data-id="' + esc(p.id) + '"' +
+      (n.kind ? ' data-kind="' + esc(n.kind) + '"' : '') + '>' + esc(n.label) + '</button>';
+  return '<div class="nextCard"><div class="nx"><b>下一步</b><span>' + esc(n.t) + '</span></div>' + right + '</div>';
 }
 function toast(msg) {
   let el = $('.toast');
@@ -504,11 +520,18 @@ async function post(path, body) {
   if (j.state) { S = j.state; if (S.view) view = S.view; }
   return j;
 }
+/* okText 可以是字符串，也可以是 (j) => 字符串：
+   后端已经知道脚本落在哪，界面以前却只 toast 一句「脚本已生成…」，用户不知道去哪找。 */
 function act(fn, okText) {
   if (busy) return;
   busy = true;
-  fn().then(() => { busy = false; if (okText) toast(okText); render(); })
-      .catch((e) => { busy = false; toast(e.message || '没成功'); render(); });
+  fn().then((j) => {
+      busy = false;
+      const word = typeof okText === 'function' ? okText(j) : okText;
+      if (word) toast(word);
+      render();
+    })
+    .catch((e) => { busy = false; toast(e.message || '没成功'); render(); });
 }
 
 /* ── 左栏 ─────────────────────────────────────────── */
@@ -798,6 +821,37 @@ function viewDetail(id) {
       )).join('')
     : row('环境检查', '<button class="btn ghost" data-act="consist" data-id="' + esc(p.id) + '">检查一遍</button>');
 
+  /* 锁好 IP 只是配好了；流量没过来就等于没用上。
+     这一组回答「然后呢」：一句实话（到底有没有流量）+ 三个能直接点的入口。
+     没接上的时候它整组提到最上面 —— 那才是此刻唯一的阻塞点。 */
+  const useGroup = group('怎么用', [
+    row('端口上的流量', p.in_use
+      ? '<span><i class="dot ok"></i>刚才有 ' + p.in_use + ' 条连接</span>'
+      : (p.in_use_ago == null
+          ? '<span class="dim">还没检测到流量 —— 用下面任一方式接上</span>'
+          : '<span><i class="dot ok"></i>这会儿闲着 —— 上次见到流量是 ' + seenText(p.in_use_ago) + '</span>'),
+      '这条是「真的在用」的证据；锁好出口只说明配置就绪'),
+    row('浏览器', p.locked_ip
+      ? '<span class="rowEnd"><button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="browser" data-id="' + esc(p.id) + '">打开专用窗口</button>' +
+        '<span class="dim">独立配置目录，不碰你日常那个浏览器</span></span>'
+      : '<span class="dim">先锁定 IP</span>',
+      'Chrome / Edge 会带着这个端口和一个独立用户目录打开'),
+    row('Claude Code', p.locked_ip
+      ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="claude" data-id="' + esc(p.id) + '">生成启动脚本</button>'
+      : '<span class="dim">先锁定 IP</span>',
+      '脚本里写好了 HTTPS_PROXY 与时区，先跑它再启动 claude'),
+    row('Codex', p.locked_ip
+      ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="codex" data-id="' + esc(p.id) + '">生成启动脚本</button>'
+      : '<span class="dim">先锁定 IP</span>',
+      '同上，脚本按这个账号的出口时区写好'),
+    row('脚本在哪', '<span class="rowEnd"><span class="mono dim">' +
+      esc(((S && S.access) || {}).launchers || 'data/launchers') + '</span>' +
+      '<button class="btn ghost" style="height:26px;font-size:12px" data-act="reveal">打开文件夹</button></span>',
+      '生成的 .cmd / .sh 都在这里；文件名用账号 id，改名不会丢'),
+  ].join(''));
+  // 没接上 = 端口从没见过流量。有 in_use_ago 就说明接过，只是这会儿闲着。
+  const needUse = !p.in_use && p.in_use_ago == null;
+
   return '<div class="page detail">' +
     '<button class="back" data-act="back">' +
       '<svg viewBox="0 0 7 12" fill="none" aria-hidden="true"><path d="M6 1 1.6 6 6 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>账号</button>' +
@@ -812,10 +866,11 @@ function viewDetail(id) {
       '<div><b>' + (p.drift_30d || 0) + '</b><span>30 天漂移</span></div>' +
     '</div>' +
     // 简单档先给结论：下一步做什么，一个按钮就能做
-    (isPro() ? '' : nextCard(p)) +
+    (isPro() ? '' : nextCard(p, true)) +
     (p.locked_ip && p.pool <= 1
       ? '<div class="hintbar"><i class="dot warn"></i><span>这个出口只有它自己一个节点。换节点就等于换 IP，漂移提醒会一直亮着。</span></div>'
       : '') +
+    (needUse ? useGroup : '') +
     group('出口', [
       row('锁定地址', (function () {
         if (!p.locked_ip) return '<span class="dim">—</span>';
@@ -857,27 +912,7 @@ function viewDetail(id) {
         (p.locked_ip ? ' <button class="copyPill" data-act="copy" data-t="' + esc(p.port) + '">复制</button>' : '') + '</span>',
         '浏览器或工具连上这个口，流量才真的走这个出口'),
     ].join('')) +
-    /* 锁好 IP 只是配好了；流量没过来就等于没用上。
-       这一组回答「然后呢」：一句实话（到底有没有流量）+ 三个能直接点的入口。 */
-    group('怎么用', [
-      row('端口上的流量', p.in_use
-        ? '<span><i class="dot ok"></i>刚才有 ' + p.in_use + ' 条连接</span>'
-        : '<span class="dim">还没检测到流量 —— 用下面任一方式接上</span>',
-        '这条是「真的在用」的证据；锁好出口只说明配置就绪'),
-      row('浏览器', p.locked_ip
-        ? '<span class="rowEnd"><button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="browser" data-id="' + esc(p.id) + '">打开专用窗口</button>' +
-          '<span class="dim">独立配置目录，不碰你日常那个浏览器</span></span>'
-        : '<span class="dim">先锁定 IP</span>',
-        'Chrome / Edge 会带着这个端口和一个独立用户目录打开'),
-      row('Claude Code', p.locked_ip
-        ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="claude" data-id="' + esc(p.id) + '">生成启动脚本</button>'
-        : '<span class="dim">先锁定 IP</span>',
-        '脚本里写好了 HTTPS_PROXY 与时区，先跑它再启动 claude'),
-      row('Codex', p.locked_ip
-        ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="codex" data-id="' + esc(p.id) + '">生成启动脚本</button>'
-        : '<span class="dim">先锁定 IP</span>',
-        '同上，脚本按这个账号的出口时区写好'),
-    ].join('')) +
+    (needUse ? '' : useGroup) +
     driftGroup(p) +
     group('可用性', row(svc.label, st.text
       ? '<span><i class="dot ' + st.cls + '"></i>' + esc(st.text) + '</span>'
@@ -1147,7 +1182,8 @@ function sheetHtml() {
           '<span class="dim">' + (g.count || 1) + ' 个节点</span>' +
           '<span class="' + (s == null ? 'dim' : (s < floor ? 'hot' : 'ok')) + '">' +
             (s == null ? '未测纯净度' : s + ' 分') + '</span>' +
-          (best && best === g.ip ? '<span class="tagRec">推荐</span>' : '') +
+          (isV6(g.ip) ? '<span class="tagNo">不建议</span>'
+            : (best && best === g.ip ? '<span class="tagRec">推荐</span>' : '')) +
         '</button>';
       }).join('') + '</div>' +
       '<div class="acts" style="margin-top:16px">' +
@@ -1241,7 +1277,8 @@ function idealExit() {
   // 推荐不是「分数最高」而是「分数够、还有备份」：单节点出口掉线就等于换 IP
   const floor = ((S && S.settings) || {}).purity_floor || 60;
   const sc = (g) => { const v = (g.purity || {}).score; return v == null ? -1 : v; };
-  const ok = ((S && S.pools) || []).filter((g) => (g.count || 0) >= 2);
+  // IPv6 出口不推荐：很多服务端只认 v4，锁在 v6 上等于把自己从可用列表里删掉
+  const ok = ((S && S.pools) || []).filter((g) => (g.count || 0) >= 2 && !isV6(g.ip));
   const good = ok.filter((g) => sc(g) >= floor);
   const list = (good.length ? good : ok).slice().sort((a, b) => sc(b) - sc(a));
   return list[0] ? list[0].ip : '';
@@ -1258,11 +1295,14 @@ function doLockHero() {
   act(() => post('/api/lock', { id, ip }), '已锁定到 ' + ip);
 }
 /* 接入：浏览器会带着这个端口和独立配置目录打开；命令行工具只生成脚本。 */
-function doUse(kind) {
-  const id = active;
+function doUse(kind, id) {
+  id = id || active;
   if (!id) { toast('先打开一个账号'); return; }
   const words = { browser: '正在打开专用窗口…', claude: '脚本已生成…', codex: '脚本已生成…' };
-  act(() => post('/api/access', { id, kind }), words[kind] || '好了');
+  // 后端知道脚本真的落在哪（warning 里带完整路径）：直接用它的原话，
+  // 以前固定文案一盖，「脚本已生成」但用户永远看不到路径。
+  act(() => post('/api/access', { id, kind }),
+      (j) => (j && (j.warning || j.error)) || words[kind] || '好了');
 }
 function doUnlock(id) {
   const p = findProfile(id); if (!p) return;
@@ -1413,7 +1453,8 @@ document.addEventListener('click', (e) => {
   else if (a === 'update-open') doUpdateOpen();
   else if (a === 'lock-pick') doLockPick(el.getAttribute('data-ip') || '');
   else if (a === 'lock-hero') doLockHero();
-  else if (a === 'use')     doUse(el.getAttribute('data-kind') || 'browser');
+  else if (a === 'use')     doUse(el.getAttribute('data-kind') || 'browser', el.getAttribute('data-id') || '');
+  else if (a === 'reveal')  act(() => post('/api/reveal', {}), (j) => (j && j.warning) || '已打开脚本目录');
   else if (a === 'quit')    doQuit();
   else if (a === 'leak')    doLeak();
   else if (a === 'fix')    doFix(id || active, el.getAttribute('data-a'));

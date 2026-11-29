@@ -501,4 +501,6 @@ select.field{
 .lockItem .ok{color:var(--ok)}
 .tagRec{margin-left:auto;font-size:11px;padding:2px 7px;border-radius:20px;
   background:var(--accent);color:#fff;white-space:nowrap}
+.tagNo{margin-left:auto;font-size:11px;padding:2px 7px;border-radius:20px;
+  border:1px solid var(--line);color:var(--dim);white-space:nowrap}
 

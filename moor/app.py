@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -75,6 +75,12 @@ class App:
         self._work = False
         self._work_lock = threading.Lock()
         self._cfg: dict | None = None      # 最近一次写盘的配置，端口/组都从这里读
+        # 档案 id → 最后一次在它端口上见到连接的时刻。/connections 是瞬时的，用户
+        # 一闲下来就是 0，界面却写「还没接上」，所以要记时间。按 id 而不是按端口记：
+        # 端口是 id 派生的，反过来不成立。后台巡检每轮采样一次（窗口关着、只留托盘
+        # 时也在记），隔一阵写进档案的 last_used_at，重启也不忘。
+        self._port_seen: dict[str, float] = {}
+        self._port_seen_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_exit: dict = {}
@@ -97,6 +103,72 @@ class App:
         self._update_note = ""
         self.started_at = int(time.time())
         self._ensure_ports()
+        self._seed_seen()
+        self._upgrade_access()
+
+    # 「上次见到流量」写进档案的最小间隔：每 20 秒一轮巡检都写盘没必要，
+    # 界面上显示的是「几分钟前 / 几小时前」，十分钟的精度足够
+    SEEN_PERSIST_S = 600
+
+    def _seed_seen(self) -> None:
+        """启动时从档案恢复「上次见到流量」：重启不该让已经接好的账号变回「没接上」。"""
+        with self._port_seen_lock:
+            for prof in self.sticky.profiles():
+                try:
+                    ts = float(prof.get("last_used_at") or 0)
+                except (TypeError, ValueError):
+                    ts = 0.0
+                if ts > 0:
+                    self._port_seen[str(prof.get("id") or "")] = ts
+
+    def _sample_ports(self, persist: bool = False) -> dict:
+        """读一次各端口的连接数，更新「上次见到流量」，返回 {端口: 连接数}。
+
+        persist=True 只给后台巡检线程用：写档案库只从一个线程写，
+        界面线程（state_view）只更新内存，避免两个线程同时写 accounts.json。
+        """
+        usage = self.port_usage()
+        if not usage:
+            return usage
+        now = time.time()
+        ports = configgen.profile_ports(self.sticky.profiles(), self.settings)
+        dirty = False
+        with self._port_seen_lock:
+            for prof in self.sticky.profiles():
+                pid = str(prof.get("id") or "")
+                if not usage.get(ports.get(pid, 0), 0):
+                    continue
+                self._port_seen[pid] = now
+                if persist:
+                    try:
+                        last = float(prof.get("last_used_at") or 0)
+                    except (TypeError, ValueError):
+                        last = 0.0
+                    if now - last >= self.SEEN_PERSIST_S:
+                        prof["last_used_at"] = int(now)
+                        dirty = True
+        if dirty:
+            try:
+                aiaccounts.save(self.sticky.db)
+            except Exception as e:  # noqa: BLE001 - 写不进去只影响重启后的显示
+                log.warning("「上次见到流量」写不进档案库：%s", e)
+        return usage
+
+    def _upgrade_access(self) -> None:
+        """升级对账：旧版按显示名起的浏览器目录改名成按 id 的、旧脚本就地重写。
+
+        0.3.3 / 0.4.0 的用户升上来不该丢登录，桌面上的旧快捷方式也不该继续漏 WebRTC。
+        失败只写日志：这件事做不成不影响 Moor 本身。
+        """
+        try:
+            profiles = self.sticky.profiles()
+            launch.migrate_profile_dirs(profiles)
+            exitmap = self.sticky.exitmap()
+            launch.upgrade_scripts(
+                profiles, configgen.profile_ports(profiles, self.settings),
+                lambda ip: ai_exitmap.loc_of(exitmap, ip))
+        except Exception as e:  # noqa: BLE001
+            log.warning("升级接入目录/脚本没做完：%s", e)
 
     def _ensure_ports(self) -> None:
         """把每个档案的本地端口写进档案库：端口发出去之后不再随档案增删而移动。"""
@@ -221,6 +293,12 @@ class App:
                     self._last_exit = out["exit"]
             except Exception as e:  # noqa: BLE001
                 log.warning("后台巡检失败: %s", e)
+            # 每轮（最多 20 秒）看一眼各端口有没有流量：窗口关着时界面不轮询，
+            # 只靠 state_view 记的话，用了一天再打开还是「没接上」
+            try:
+                self._sample_ports(persist=True)
+            except Exception as e:  # noqa: BLE001
+                log.debug("采样端口流量失败：%s", e)
             # 节奏由 Sticky 决定：探针 BAD 之后它把到期时间压到 retry_interval
             # （默认 30 秒），全好则是一个 probe_interval。这里只负责别睡过头。
             self._stop.wait(min(20.0, max(2.0, self.sticky.next_check_in())))
@@ -759,6 +837,13 @@ class App:
         kind, exe = launch.find_browser()
         return {"browser": kind, "browser_path": exe, "launchers": str(launch.LAUNCH_DIR)}
 
+    def reveal(self, what: str = "launchers") -> tuple:
+        """在文件管理器里打开脚本目录：用户问「脚本到底在哪」时不用解释路径。"""
+        target = launch.BROWSER_DIR if str(what or "") == "browser" else launch.LAUNCH_DIR
+        if launch.open_folder(target):
+            return True, f"已打开：{target}"
+        return False, f"打不开文件管理器 —— 目录是 {target}"
+
     def access(self, pid: str, kind: str = "browser") -> tuple:
         """给这个账号生成接入脚本；kind=browser 时顺便把浏览器拉起来。"""
         prof = None
@@ -774,13 +859,14 @@ class App:
         port = configgen.profile_ports(self.sticky.profiles(), self.settings).get(str(pid), 0)
         if not port:
             return False, "这个账号还没有本地端口 —— 先锁一个出口"
-        name = str(prof.get("name") or prof.get("id") or "account")
+        # 目录与文件名一律用 id：显示名能改、能重名、能是纯符号
+        key = str(prof.get("id") or "account")
         kind = str(kind or "browser").strip().lower()
         if kind == "browser":
             bkind, exe = launch.find_browser()
             if not exe:
                 return False, "没找到 Chrome / Edge —— 装一个 Chromium 系浏览器，或设 MOOR_BROWSER_PATH 指过去"
-            profile_dir = launch.browser_profile_dir(name)
+            profile_dir = launch.browser_profile_dir(key)
             script = launch.browser_script(bkind, exe, port, profile_dir)
             launched = launch.open_now(exe, launch.browser_args(port, profile_dir))
             if launched:
@@ -788,7 +874,7 @@ class App:
             return True, f"快捷方式已生成：{script}（双击也能开）"
         if kind in ("claude", "codex"):
             cc = ai_exitmap.loc_of(self.sticky.exitmap(), str(prof.get("locked_ip") or ""))
-            ok, res = launch.tool_script(kind, cc, port, name)
+            ok, res = launch.tool_script(kind, cc, port, key)
             if not ok:
                 return False, res
             return True, f"{kind} 启动脚本：{res}"
@@ -844,9 +930,13 @@ class App:
         # 和 configgen._assign_ports 同一份计算：界面上显示的端口就是 listener 的端口
         ports = configgen.profile_ports(self.sticky.profiles(), self.settings)
         # 端口上有没有连接：界面据此区分「锁好了但还没用上」和「真的在用」
-        usage = self.port_usage()
+        usage = self._sample_ports()
+        with self._port_seen_lock:
+            seen = dict(self._port_seen)
         profiles = []
         for prof in self.sticky.profiles():
+            _pid = str(prof.get("id") or "")
+            _pport = ports.get(_pid, 0)
             ip = str(prof.get("locked_ip") or "")
             svc = str(prof.get("service") or "anthropic")
             loc = ai_exitmap.loc_of(exitmap, ip) if ip else ""
@@ -885,8 +975,11 @@ class App:
                                   for svc, sip in aiaccounts.service_locks(prof).items()},
                 "bind_node": str(prof.get("bind_node") or ""),
                 "group": str(prof.get("bind_group") or aiaccounts.bind_group(str(prof.get("id")))),
-                "port": ports.get(str(prof.get("id") or ""), 0),
-                "in_use": usage.get(ports.get(str(prof.get("id") or ""), 0), 0),
+                "port": _pport,
+                "in_use": usage.get(_pport, 0),
+                # 上一次在端口上见到流量是多久以前（秒）；None = 从来没见到过。
+                # 有这个数，界面才分得清「这条路没接上」和「接上了但这会儿闲着」。
+                "in_use_ago": (max(0, int(now - seen[_pid])) if _pid in seen else None),
                 "drift_30d": aiaccounts.drift_count(prof),
                 # 曲线和清单都在后端算好：界面只画，不自己推导时间与分桶
                 "drift_hist": aiaccounts.drift_hist(prof),

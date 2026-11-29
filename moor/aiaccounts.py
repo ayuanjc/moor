@@ -397,6 +397,11 @@ def note_exit(p: dict[str, Any], ip: str, ts: int | None = None) -> dict[str, An
     want = str(p.get("locked_ip") or "")
     if not want or ip == want:
         return None
+    # 同一次漂移只记一次。之前是「和锁定值比」，于是出口一直没回来时每轮巡检
+    # （几分钟一次）都记一条：一夜之间 144 条，「漂移 144 次」其实是 1 次。
+    # 现在改成「和上一次观测比」—— 出口真的变了才算新事件。
+    if ip == prev:
+        return None
     ent = {"ts": ts, "from": prev or want, "to": ip,
            "node": str(p.get("bind_node") or ""), "locked": want}
     log_w = p.setdefault("drift_log", [])
@@ -405,6 +410,14 @@ def note_exit(p: dict[str, Any], ip: str, ts: int | None = None) -> dict[str, An
     log.warning("档案 %s 出口漂移：%s → %s（节点 %s），锁定的是 %s",
                 p.get("id"), prev or want, ip, ent["node"] or "?", want)
     return ent
+
+
+def _ts_of(ent: dict[str, Any]) -> int:
+    """时间戳容错：手改过 / 旧版本写进去的 "昨天"、null、[] 一律当 0，绝不抛。"""
+    try:
+        return int(ent.get("ts") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def drift_count(p: dict[str, Any], days: int = 30) -> int:
@@ -416,7 +429,7 @@ def drift_count(p: dict[str, Any], days: int = 30) -> int:
         # 不能让整份 state 抛异常 —— 那在界面上就是白屏
         if not isinstance(e, dict) or _drift_kind(e) != "drift":
             continue
-        if int(e.get("ts") or 0) >= since:
+        if _ts_of(e) >= since:
             n += 1
     return n
 
@@ -439,7 +452,7 @@ def drift_entries(p: dict[str, Any], limit: int = DRIFT_SHOW) -> list[dict[str, 
     out: list[dict[str, Any]] = []
     for e in rows[-max(1, int(limit)):]:
         out.append({
-            "ts": int(e.get("ts") or 0),
+            "ts": _ts_of(e),
             "from": str(e.get("from") or ""),
             "to": str(e.get("to") or ""),
             "node": str(e.get("node") or ""),
@@ -474,7 +487,7 @@ def drift_hist(p: dict[str, Any], days: int = 30,
     for e in (p.get("drift_log") or []):
         if not isinstance(e, dict) or _drift_kind(e) != "drift":
             continue
-        ts = int(e.get("ts") or 0)
+        ts = _ts_of(e)
         if not ts:
             continue
         try:

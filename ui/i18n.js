@@ -175,6 +175,18 @@
   "先锁定 IP": "Lock an IP first",
   "正在打开专用窗口…": "Opening the dedicated window…",
   "脚本已生成…": "Launcher generated…",
+  "出口锁好了，但端口上还没有流量 —— 用「怎么用」把它接上":
+    "Exit locked, but no traffic yet — connect it with “How to use”",
+  "脚本在哪": "Where the scripts are",
+  "打开文件夹": "Open folder",
+  "生成的 .cmd / .sh 都在这里；文件名用账号 id，改名不会丢":
+    "Generated .cmd / .sh files live here; names follow the account id, so renaming is safe",
+  "不建议": "Not advised",
+  "已打开脚本目录": "Opened the script folder",
+  "一分钟内": "within a minute",
+  "下面「漂移记录」里有每一次的时间和当时走的节点":
+    "The drift history below lists each time and the node in use then",
+  "要看分项就往下翻，或者切到「专业」": "Scroll down for the breakdown, or switch to Pro",
 
     "判定依据": "Why this score",
     "还没有评分数据": "No purity data yet",
@@ -364,6 +376,10 @@
     [new RegExp("^当时走的节点：(.+)$"), "node at the time: $1"],
     [new RegExp("^还有 (\\d+) 条（档案里只留最近 200 条）$"), "$1 more (keeps the latest 200)"],
     [new RegExp("^(\\d+) 次$"), "$1 drift(s)"],
+    [new RegExp("^这会儿闲着 —— 上次见到流量是 (.+)$"), "Idle right now — last traffic $1"],
+    [new RegExp("^30 天里漂过 (\\d+) 次 —— 看下面的「漂移记录」$"), "$1 drift(s) in 30 days — see the drift history below"],
+    [new RegExp("^已打开：(.+)$"), "Opened: $1"],
+    [new RegExp("^打不开文件管理器 —— 目录是 (.+)$"), "Cannot open the file manager — the folder is $1"],
   ];
 
   // 这些不该被当成「文案」：品牌名、协议名、文件名、服务名、纯数据。

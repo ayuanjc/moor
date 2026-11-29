@@ -235,6 +235,9 @@ def _make_handler(app):
                 # kind=browser 顺便把本账号的专用浏览器拉起来；claude/codex 只生成脚本
                 ok, note = app.access(str(body.get("id") or ""), str(body.get("kind") or "browser"))
                 return self._ok(note) if ok else self._fail(note)
+            if path == "/api/reveal":
+                ok, note = app.reveal(str(body.get("what") or "launchers"))
+                return self._ok(note) if ok else self._fail(note)
             if path == "/api/build":
                 ok, note = app.build_exitmap()
                 return self._ok(note) if ok else self._fail(note)

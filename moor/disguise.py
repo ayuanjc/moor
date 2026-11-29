@@ -470,7 +470,7 @@ LAUNCH_DIR = DATA / "ai-launchers"
 
 TEMPLATE = """@echo off
 chcp 65001 >nul
-rem ===== 由 VPN Tray 生成：只对本次会话生效，不改系统设置 =====
+rem ===== 由 Moor 生成：只对本次会话生效，不改系统设置 =====
 set "TZ={iana}"
 set "LANG=en_US.UTF-8"
 set "LC_ALL=en_US.UTF-8"
