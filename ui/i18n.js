@@ -20,6 +20,15 @@
   "池": "Pool",
   "端口": "Port",
   "漂移": "Drift",
+  "漂移记录": "Drift history",
+  "30 天": "30 days",
+  "一次都没有": "never",
+  "还没有历史": "no history yet",
+  "解除分锁": "service lock cleared",
+  "最近一次": "Latest",
+  "还没有记录 —— 出口没变过": "no records yet — the exit never changed",
+  "更早的": "Older",
+  "每根柱子是一天：越高说明那天漂得越多，悬停看具体哪天": "one bar per day — taller means more drifts that day; hover for the date",
   "语言": "Language",
   "界面文字，数据不动": "interface text only, data untouched",
   "Clash YAML、base64、分享链接都认": "Clash YAML, base64 and share links all work",
@@ -352,6 +361,9 @@
     [new RegExp("^有新版 v(.+?) —— 打开下载页，覆盖后重启$"), "v$1 is available — open the download page and replace manually"],
     [new RegExp("^已是最新（线上 v(.+?)）$"), "Up to date (online v$1)"],
     [new RegExp("^上次查于 (.+)$"), "Last checked $1"],
+    [new RegExp("^当时走的节点：(.+)$"), "node at the time: $1"],
+    [new RegExp("^还有 (\\d+) 条（档案里只留最近 200 条）$"), "$1 more (keeps the latest 200)"],
+    [new RegExp("^(\\d+) 次$"), "$1 drift(s)"],
   ];
 
   // 这些不该被当成「文案」：品牌名、协议名、文件名、服务名、纯数据。

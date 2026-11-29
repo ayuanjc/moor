@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import re
@@ -35,7 +36,8 @@ SERVICE_LABEL = {
     "custom": "自定义",
 }
 MAX_PROFILES = 32
-DRIFT_KEEP = 20
+DRIFT_KEEP = 200      # 30 天曲线的原料：只留 20 条会连一天里的两次都装不下
+DRIFT_SHOW = 20       # 发给界面的条数（界面只展示最近这些）
 _GROUP_PREFIX = "AI-"
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
@@ -408,9 +410,86 @@ def note_exit(p: dict[str, Any], ip: str, ts: int | None = None) -> dict[str, An
 def drift_count(p: dict[str, Any], days: int = 30) -> int:
     """近 N 天漂移次数 —— 简单视图里「IP 变没变」那个数字。"""
     since = int(time.time()) - days * 86400
-    return sum(1 for e in (p.get("drift_log") or [])
-               if int(e.get("ts") or 0) >= since and not str(e.get("why") or "").startswith("解锁"))
+    n = 0
+    for e in (p.get("drift_log") or []):
+        # 历史文件里可能混进 None / 字符串（手改过、旧版本写过）：一条脏数据
+        # 不能让整份 state 抛异常 —— 那在界面上就是白屏
+        if not isinstance(e, dict) or _drift_kind(e) != "drift":
+            continue
+        if int(e.get("ts") or 0) >= since:
+            n += 1
+    return n
 
+
+def _drift_kind(ent: dict[str, Any]) -> str:
+    """把一条记录归成 漂移 / 解锁 / 分锁 三类 —— 界面按类别决定怎么显示。"""
+    why = str(ent.get("why") or "")
+    if why.startswith("解锁"):
+        return "unlock"
+    if why.startswith("解除分锁"):
+        return "svc"
+    if not str(ent.get("to") or ""):
+        return "unlock"
+    return "drift"
+
+
+def drift_entries(p: dict[str, Any], limit: int = DRIFT_SHOW) -> list[dict[str, Any]]:
+    """最近的漂移记录，**最新在前**。坏条目跳过，不让一条脏数据拖垮整页。"""
+    rows = [e for e in (p.get("drift_log") or []) if isinstance(e, dict)]
+    out: list[dict[str, Any]] = []
+    for e in rows[-max(1, int(limit)):]:
+        out.append({
+            "ts": int(e.get("ts") or 0),
+            "from": str(e.get("from") or ""),
+            "to": str(e.get("to") or ""),
+            "node": str(e.get("node") or ""),
+            "why": str(e.get("why") or ""),
+            "kind": _drift_kind(e),
+        })
+    out.reverse()
+    return out
+
+
+def drift_hist(p: dict[str, Any], days: int = 30,
+               now: int | None = None) -> list[dict[str, Any]]:
+    """按本地日历切成 N 天，从旧到新。解锁/解分锁不算漂移 —— 那是人按的。
+
+    分桶用**日历日期**（date - timedelta），不是「epoch 减 86400」：后者在跨夏令时
+    的那一天会错一小时，而 time.mktime 在 Windows 上遇到 1970 附近的时刻会直接
+    OverflowError —— 一条脏时间戳不该让整份 state 抛出去变成白屏。
+    """
+    days = max(1, min(90, int(days)))
+    now = int(now or time.time())
+    try:
+        lt = time.localtime(now)
+        today = datetime.date(lt.tm_year, lt.tm_mon, lt.tm_mday)
+    except (OverflowError, OSError, ValueError):
+        return []
+    buckets: list[dict[str, Any]] = []
+    for i in range(days - 1, -1, -1):
+        day = today - datetime.timedelta(days=i)
+        buckets.append({"date": day.isoformat(),
+                        "label": day.strftime("%m-%d"), "n": 0})
+    index = {b["date"]: b for b in buckets}
+    for e in (p.get("drift_log") or []):
+        if not isinstance(e, dict) or _drift_kind(e) != "drift":
+            continue
+        ts = int(e.get("ts") or 0)
+        if not ts:
+            continue
+        try:
+            lt_e = time.localtime(ts)
+            key = datetime.date(lt_e.tm_year, lt_e.tm_mon, lt_e.tm_mday).isoformat()
+        except (OverflowError, OSError, ValueError):
+            continue
+        if key in index:
+            index[key]["n"] += 1
+    return buckets
+
+
+def drift_total(p: dict[str, Any], days: int = 30, now: int | None = None) -> int:
+    """曲线上的总数（与 drift_count 同口径，但走同一份分桶，界面不自己算）。"""
+    return sum(b["n"] for b in drift_hist(p, days, now))
 
 def summary(p: dict[str, Any]) -> dict[str, Any]:
     """给 UI 的一行结论。UI 不该自己推导这些。"""

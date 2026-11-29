@@ -40,7 +40,7 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.3.3',
+  sticky: true, view: 'simple', version: '0.4.0',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
@@ -63,6 +63,14 @@ const MOCK = {
   profiles: [
     { id: 'claude-main', name: 'Claude 主号', service: 'anthropic', locked_ip: '203.0.113.7', loc: 'SG',
       pool: 3, pool_kept: 3, bind_node: '新加坡2 | 高速专线', drift_30d: 2, port: 17891,
+    drift_hist: [0,0,0,0,1,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0].map((n, i) => ({
+      date: '2026-11-' + String(i + 1).padStart(2, '0'),
+      label: '11-' + String(i + 1).padStart(2, '0'), n })),
+    drift_log: [
+      { ts: Math.floor(Date.now() / 1000) - 5400, from: '203.0.113.7', to: '198.51.100.9', node: '新加坡2 | 高速专线', why: '', kind: 'drift' },
+      { ts: Math.floor(Date.now() / 1000) - 3 * 86400, from: '198.51.100.9', to: '203.0.113.7', node: '新加坡2 | 高速专线', why: '', kind: 'drift' },
+      { ts: Math.floor(Date.now() / 1000) - 9 * 86400, from: '203.0.113.7', to: '', node: '', why: '解锁 用户操作', kind: 'unlock' },
+    ],
       service_locks: { openai: '203.0.113.88' }, service_pools: { openai: 7 },
       pool_gate: { floor: 60, dropped: [], unknown: 0, emptied: false },
       probe: { anthropic: { state: 'ok' } },
@@ -73,7 +81,7 @@ const MOCK = {
   ],
   settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
   autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
-  update: { current: '0.3.3', latest: '0.3.3', available: false, page: '', asset: '',
+  update: { current: '0.4.0', latest: '0.3.3', available: false, page: '', asset: '',
     asset_size: 0, checked_at: 0, checking: false, can_apply: true, auto: true, error: '', note: '' },
 };
 
@@ -735,6 +743,45 @@ function serviceLockGroup(p) {
   return group('服务分锁', out.join(''));
 }
 
+/* ── 漂移历史 ─────────────────────────────────────── */
+/* 30 天曲线：div 柱而不是 SVG —— 宽度自适应、暗色只靠 token、不用算坐标。
+   零值也画一根 2px 的矮柱当基线，否则空白处分不清「那天没漂」和「没有数据」。 */
+function spark(hist) {
+  const hs = hist || [];
+  if (!hs.length) return '<span class="dim">—</span>';
+  const max = Math.max(1, hs.map((b) => b.n || 0).reduce((a, b) => Math.max(a, b), 0));
+  const tip = hs.filter((b) => b.n).map((b) => b.label + ' × ' + b.n).join('、') || '30 天里没有漂移';
+  return '<span class="spark" title="' + esc(tip) + '">' +
+    hs.map((b) => '<i class="sparkBar' + (b.n ? ' on' : '') + '" style="height:' +
+      Math.max(2, Math.round(((b.n || 0) / max) * 100)) + '%"></i>').join('') + '</span>';
+}
+
+function driftGroup(p) {
+  const hist = p.drift_hist || [];
+  const rows = p.drift_log || [];
+  const total = hist.reduce((n, b) => n + (b.n || 0), 0);
+  const KIND = { drift: '漂移', unlock: '解锁', svc: '解除分锁' };
+  const out = [];
+  out.push(row('30 天', hist.length
+    ? spark(hist) + '<span class="dim">' + (total ? total + ' 次' : '一次都没有') + '</span>'
+    : '<span class="dim">还没有历史</span>',
+    '每根柱子是一天：越高说明那天漂得越多，悬停看具体哪天'));
+  const show = isPro() ? rows.slice(0, 8) : rows.slice(0, 2);
+  show.forEach((e) => {
+    out.push(row(ago(e.ts),
+      '<span class="mono">' + esc(e.from || '—') + ' → ' + esc(e.to || '—') + '</span> ' +
+      '<span class="' + (e.kind === 'drift' ? 'hot' : 'dim') + '">' + (KIND[e.kind] || '') + '</span>',
+      e.node ? '当时走的节点：' + clean(e.node) : ''));
+  });
+  if (!rows.length) {
+    out.push(row('最近一次', '<span class="dim">还没有记录 —— 出口没变过</span>'));
+  } else if (rows.length > show.length) {
+    out.push(row('更早的', '<span class="dim">还有 ' + (rows.length - show.length) +
+      ' 条（档案里只留最近 200 条）</span>'));
+  }
+  return group('漂移记录', out.join(''));
+}
+
 /* ── 视图：账号详情 ───────────────────────────────── */
 function viewDetail(id) {
   const p = ((S && S.profiles) || []).find((x) => x.id === id);
@@ -831,6 +878,7 @@ function viewDetail(id) {
         : '<span class="dim">先锁定 IP</span>',
         '同上，脚本按这个账号的出口时区写好'),
     ].join('')) +
+    driftGroup(p) +
     group('可用性', row(svc.label, st.text
       ? '<span><i class="dot ' + st.cls + '"></i>' + esc(st.text) + '</span>'
       : '<span class="dim">还没探测</span>', '探针不带任何凭据')) +

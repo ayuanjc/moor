@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.3.3"
+VERSION = "0.4.0"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -888,6 +888,9 @@ class App:
                 "port": ports.get(str(prof.get("id") or ""), 0),
                 "in_use": usage.get(ports.get(str(prof.get("id") or ""), 0), 0),
                 "drift_30d": aiaccounts.drift_count(prof),
+                # 曲线和清单都在后端算好：界面只画，不自己推导时间与分桶
+                "drift_hist": aiaccounts.drift_hist(prof),
+                "drift_log": aiaccounts.drift_entries(prof),
                 "probe": dict(prof.get("last_probe") or {}),
                 "consist": consist,
             })

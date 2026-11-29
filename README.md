@@ -7,7 +7,7 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-1d1d1f">
-  <img alt="version" src="https://img.shields.io/badge/version-v0.3.3-0071e3">
+  <img alt="version" src="https://img.shields.io/badge/version-v0.4.0-0071e3">
   <img alt="target" src="https://img.shields.io/badge/target-Windows%20%7C%20macOS-6e6e73">
   <img alt="telemetry" src="https://img.shields.io/badge/telemetry-none-34c759">
 </p>
@@ -47,11 +47,10 @@ Claude、ChatGPT、Gemini 上同时持有多个账号时，每个账号在服务
 | **输出** | 每个账号绑定一个出口 IP；换节点只允许在池内换，出池即拒绝 |
 | **数据** | 全部保存在本机 `data/`，零遥测 |
 
-当前版本 **v0.3.3**：锁好 IP 之后不再只剩一句「把 HTTPS_PROXY 指向它」——
-详情页新的一组**怎么用**能一键开一个账号专用的浏览器窗口（独立端口、独立配置目录），
-或生成 Claude Code / Codex 的启动脚本；「端口上的流量」直接告诉你有几条连接，
-分清「配置好了」和「真的在用」。锁定 IP 时可以从画像里**挑出口**（地区、节点数、纯净度、推荐），
-不必再赌「当前恰好选中的那个节点」。改动清单见 [docs/RELEASE-0.3.3.md](docs/RELEASE-0.3.3.md)。
+当前版本 **v0.4.0**：详情页多了**漂移记录**——30 天柱状曲线（一根柱一天）加逐条 `旧 IP → 新 IP`，
+解锁与解除分锁单独归类、不计入曲线；档案里保留最近 200 条，够看一个月。
+0.3.3 那批「接入」（怎么用 / 端口上的流量 / 锁定前先挑出口）都在。
+改动清单见 [docs/RELEASE-0.4.0.md](docs/RELEASE-0.4.0.md)，上一版见 [docs/RELEASE-0.3.3.md](docs/RELEASE-0.3.3.md)。
 
 界面是**独立窗口**（WebView2 / WKWebView，不是浏览器标签），托盘常驻、右键菜单自绘；
 出口纯净度是硬门槛，一个账号还能按服务分别锁出口；macOS / Linux 可运行；
@@ -138,12 +137,12 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.3.3) 里取 `Moor-0.3.3-win64.zip`（Windows x64）
-或 `Moor-0.3.3-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.4.0) 里取 `Moor-0.4.0-win64.zip`（Windows x64）
+或 `Moor-0.4.0-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
 
-> 这一版的重点是把「锁定 IP」后面那一步补上：详情页「怎么用」可以一键开专用浏览器窗口，
-> 或生成 Claude Code / Codex 的启动脚本，并且直接告诉你端口上到底有没有流量。
+> 这一版把**漂移历史**摊开：详情页一条 30 天曲线（一根柱一天）加逐条 `旧 IP → 新 IP`，
+> 解锁与解分锁单独归类、不计入曲线；档案里保留最近 200 条，够看一个月。
 
 从源码跑需要 `pip install pyyaml requests pywebview`；没有 pywebview 时界面会退回浏览器，功能一样。
 
@@ -306,7 +305,7 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | v0.3.3 | 接入：`moor/launch.py` + `POST /api/access`（专用浏览器窗口 / Claude Code / Codex 启动脚本），详情页「怎么用」与「端口上的流量」 | ✅ 已发布（v0.3.3） |
 | v0.3.3 | 锁定前选出口：出口列表（地区 / 节点数 / 纯净度 / 推荐），推荐 = 达标且 ≥2 节点的最高分 | ✅ 已发布（v0.3.3） |
 | v0.3.3 | 新手文案：按钮说人话、导入弹层说链接在哪找、空状态四步、档位说明挪进悬停；修掉卡片间冒逗号与跨平台候选表元组错位 | ✅ 已发布（v0.3.3） |
-| v0.4 | 漂移历史与曲线（托盘、开机自启、暗色、i18n、跨平台已在 v0.3.0 落地） | 计划中 |
+| v0.4 | 漂移历史与曲线：`aiaccounts.drift_hist` 30 天日历分桶 + `drift_entries` 事件清单 + 详情页「漂移记录」（柱状曲线、简单档 2 条 / 专业档 8 条） | ✅ 已完成（工作树，未发版） |
 | v0.4 | 多平台打包（Windows / macOS）与自动更新 | 计划中 |
 
 v0.2 的真机实测（55 个节点，一条商业机场订阅，2026-11）：
