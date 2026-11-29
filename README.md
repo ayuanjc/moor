@@ -7,7 +7,7 @@
 
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-1d1d1f">
-  <img alt="version" src="https://img.shields.io/badge/version-v0.4.1-0071e3">
+  <img alt="version" src="https://img.shields.io/badge/version-v0.4.2-0071e3">
   <img alt="target" src="https://img.shields.io/badge/target-Windows%20%7C%20macOS-6e6e73">
   <img alt="telemetry" src="https://img.shields.io/badge/telemetry-none-34c759">
 </p>
@@ -47,11 +47,11 @@ Claude、ChatGPT、Gemini 上同时持有多个账号时，每个账号在服务
 | **输出** | 每个账号绑定一个出口 IP；换节点只允许在池内换，出池即拒绝 |
 | **数据** | 全部保存在本机 `data/`，零遥测 |
 
-当前版本 **v0.4.1**：「接入」这条链路上的四类问题一次修完 —— 一次漂移不再被记成上百条、
-配置目录与脚本名改用账号 id、窗口闲下来不再报「没接上」、专用窗口禁掉 WebRTC 非代理 UDP；
-升级不清空登录态，桌面上的旧快捷方式原地更新。
-0.4.0 的**漂移记录**（30 天柱状曲线 + 逐条 `旧 IP → 新 IP`，保留最近 200 条）都在。
-改动清单见 [docs/RELEASE-0.4.1.md](docs/RELEASE-0.4.1.md)，上一版见 [docs/RELEASE-0.4.0.md](docs/RELEASE-0.4.0.md)。
+当前版本 **v0.4.2**：真机走了一遍 0.4.0 → 0.4.1 升级，发现同名账号那一档会掉登录 ——
+两个同名账号当年共用一个浏览器配置目录，迁移时判定「分不清归谁」原地不搬，脚本却被改指到新的空目录。
+0.4.2 补上回退：`<id>` 目录还没有内容时继续用旧目录，登录态与桌面快捷方式都不断。
+0.4.1 的四类接入返修、0.4.0 的**漂移记录**（30 天柱状曲线 + 逐条 `旧 IP → 新 IP`）都在。
+改动清单见 [docs/RELEASE-0.4.2.md](docs/RELEASE-0.4.2.md)，上一版见 [docs/RELEASE-0.4.1.md](docs/RELEASE-0.4.1.md)。
 
 界面是**独立窗口**（WebView2 / WKWebView，不是浏览器标签），托盘常驻、右键菜单自绘；
 出口纯净度是硬门槛，一个账号还能按服务分别锁出口；macOS / Linux 可运行；
@@ -138,8 +138,8 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.4.1) 里取 `Moor-0.4.1-win64.zip`（Windows x64）
-或 `Moor-0.4.1-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.4.2) 里取 `Moor-0.4.2-win64.zip`（Windows x64）
+或 `Moor-0.4.2-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
 
 > 这一版把**漂移历史**摊开：详情页一条 30 天曲线（一根柱一天）加逐条 `旧 IP → 新 IP`，
@@ -309,6 +309,7 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | v0.4 | 漂移历史与曲线：`aiaccounts.drift_hist` 30 天日历分桶 + `drift_entries` 事件清单 + 详情页「漂移记录」（柱状曲线、简单档 2 条 / 专业档 8 条） | ✅ 已发布（0.4.0） |
 | v0.4.1 | 接入链路返修：漂移按「变化」记（不再一次记 144 条）、配置目录/脚本名改用账号 id、`in_use_ago` 区分「闲着」与「没接上」、专用窗口禁 WebRTC 非代理 UDP、v6 出口标「不建议」、脚本生成后念真实路径并能打开所在文件夹 | ✅ 已发布（0.4.1） |
 | v0.4.1 | 升级路径：`launch.migrate_profile_dirs`（按显示名建的浏览器目录改名成按 id，同名/他人 id/已有内容都不动）+ `launch.upgrade_scripts`（旧启动脚本就地重写，桌面快捷方式不断）+ `last_used_at` 落档，重启不忘 | ✅ 已发布（0.4.1） |
+| v0.4.2 | 升级回退：同名账号（旧目录共用、迁移时判定分不清归谁）继续用旧配置目录，`launch.profile_dir_for(key, name)` 在 `<id>` 目录为空时回退到旧目录；脚本重写与「打开专用窗口」同步改口 | ✅ 已发布（0.4.2） |
 | v0.5 | 多平台打包补全（Intel Mac / Linux）与自动更新打磨 | 计划中 |
 
 v0.2 的真机实测（55 个节点，一条商业机场订阅，2026-11）：

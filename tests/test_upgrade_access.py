@@ -303,3 +303,43 @@ class SeenPersistTest(AppHarness):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ProfileDirTest(Dirs):
+    """同名账号共用旧目录时不能把人踢下线：该回退到旧目录就回退。"""
+
+    def test_missing_dirs_creates_the_id_one(self):
+        self.assertEqual(launch.profile_dir_for("claude", "Claude 主号").name, "claude")
+        self.assertTrue((self.browser / "claude").is_dir())
+
+    def test_migrated_id_dir_with_content_wins(self):
+        self.old_dir("Claude 主号")
+        (self.browser / "claude" / "Default").mkdir(parents=True)
+        (self.browser / "claude" / "Default" / "Cookies").write_text("new", encoding="utf-8")
+        self.assertEqual(launch.profile_dir_for("claude", "Claude 主号"), self.browser / "claude")
+
+    def test_shared_legacy_dir_is_used_when_id_dir_is_empty(self):
+        """两个同名账号：迁移判定分不清归谁、原地没搬 —— 那就继续用旧目录，登录态在。"""
+        self.old_dir("Dup")
+        (self.browser / "dup-a").mkdir(parents=True)       # 空壳，别拿它当答案
+        self.assertEqual(launch.profile_dir_for("dup_a", "Dup"), self.browser / "Dup")
+
+    def test_shared_account_script_keeps_the_legacy_dir(self):
+        self.old_dir("Dup")
+        self.launchers.mkdir(parents=True, exist_ok=True)
+        path = self.launchers / ("browser-dup" + EXT)
+        path.write_bytes(("rem 由 Moor 生成：这个窗口只走 127.0.0.1:17892\n"
+                          "start chrome --proxy-server=http://127.0.0.1:17892 "
+                          "--user-data-dir=C:/data/browser/Dup\n").encode("utf-8"))
+        done = self.run_upgrade([prof("dup_a", "Dup", "2.2.2.2")], {"dup_a": 17892})
+        self.assertEqual(done, [path.name])
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("disable_non_proxied_udp", text)
+        self.assertIn(str(self.browser / "Dup"), text, "旧目录里还有登录态，别指向空的 dup-a")
+        self.assertNotIn(str(self.browser / "dup-a"), text)
+
+    def test_app_wiring_uses_profile_dir_for(self):
+        src = (Path(__file__).resolve().parents[1] / "moor" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("launch.profile_dir_for(key", src)
+
+    def run_upgrade(self, profiles, ports):
+        return launch.upgrade_scripts(profiles, ports, lambda ip: "JP")

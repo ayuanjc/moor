@@ -40,7 +40,7 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.4.1',
+  sticky: true, view: 'simple', version: '0.4.2',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
@@ -81,7 +81,7 @@ const MOCK = {
   ],
   settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
   autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
-  update: { current: '0.4.1', latest: '0.3.3', available: false, page: '', asset: '',
+  update: { current: '0.4.2', latest: '0.3.3', available: false, page: '', asset: '',
     asset_size: 0, checked_at: 0, checking: false, can_apply: true, auto: true, error: '', note: '' },
 };
 
