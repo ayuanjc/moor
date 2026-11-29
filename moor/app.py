@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -866,7 +866,8 @@ class App:
             bkind, exe = launch.find_browser()
             if not exe:
                 return False, "没找到 Chrome / Edge —— 装一个 Chromium 系浏览器，或设 MOOR_BROWSER_PATH 指过去"
-            profile_dir = launch.browser_profile_dir(key)
+            # 同名账号当年共用旧目录、迁移没搬的，这里要回退到旧目录，否则一开就掉登录
+            profile_dir = launch.profile_dir_for(key, str(prof.get("name") or ""))
             script = launch.browser_script(bkind, exe, port, profile_dir)
             launched = launch.open_now(exe, launch.browser_args(port, profile_dir))
             if launched:

@@ -104,6 +104,24 @@ def browser_profile_dir(key: str) -> Path:
     return folder
 
 
+def profile_dir_for(key: str, name: str = "") -> Path:
+    """这个账号现在该用哪个浏览器配置目录 —— 该回退到旧目录时就回退。
+
+    正常情况是 browser/<id>。两种情况不能只看 <id>，否则升级完等于把人踢下线：
+    - 两个账号同名：当年共用 browser/<显示名>，迁移时判定「分不清归谁」原地没搬；
+    - 迁移时浏览器正占着目录，改名失败，等你下次启动再搬。
+    只要 <id> 目录还没有内容、而旧的 <显示名> 目录里有东西，就用旧的：
+    反正迁移逻辑下一次启动还会把两个人的同名目录单独处理，登录态先别丢。
+    """
+    fresh = BROWSER_DIR / slug(key)
+    legacy = BROWSER_DIR / slug(str(name or key or ""))
+    if fresh.is_dir() and not _empty_dir(fresh):
+        return fresh
+    if legacy != fresh and legacy.is_dir() and not _empty_dir(legacy):
+        return legacy
+    return browser_profile_dir(key)
+
+
 def browser_args(port: int, profile_dir: Any) -> list[str]:
     """Chrome / Edge 的启动参数：只让这个实例走某个本地端口。"""
     port = int(port or 0)
@@ -290,7 +308,8 @@ def upgrade_scripts(profiles: list, ports: dict, loc_of: Callable[[str], str]) -
                 kind, exe = browser[0]
                 if not exe:
                     continue
-                browser_script(kind, exe, port, browser_profile_dir(pid), path=path)
+                browser_script(kind, exe, port,
+                              profile_dir_for(pid, str(prof.get("name") or "")), path=path)
             elif name.startswith(("claude-", "codex-")):
                 tool = name.split("-", 1)[0]
                 ok, _ = tool_script(tool, loc_of(str(prof.get("locked_ip") or "")), port, pid,
@@ -345,6 +364,7 @@ def open_now(exe: str, args: list[str], spawn: Callable[..., Any] | None = None)
 
 __all__ = [
     "LAUNCH_DIR", "BROWSER_DIR", "slug", "find_browser", "browser_profile_dir",
+    "profile_dir_for",
     "browser_args", "browser_script", "tool_script", "open_now",
     "migrate_profile_dirs", "upgrade_scripts",
 ]
