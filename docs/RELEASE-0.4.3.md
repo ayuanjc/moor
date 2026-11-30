@@ -80,4 +80,10 @@ Moor-0.4.3-win64.zip        46141642 B
 2a599cf2e94e2d58af4ed2102acb5136ce83ca8898a9084af7479a7e9f76a704
 ```
 
-macOS（arm64）包由 GitHub Actions 在 `macos-15` 上构建，产物出来后补在这里与 Release 正文。
+```
+Moor-0.4.3-macos-arm64.zip  44140237 B
+c975f2f7d6ef98bd857a9b62116e4a1f5153b6c0290a5c80af4d2bf4510ca738
+```
+
+macOS（arm64）包由 GitHub Actions 在 `macos-15` 上构建，构建流程先跑全量测试，再在 runner 上真起 `.app`
+做 `/api/state` 与 `/api/quit` 冒烟。首次打开走「右键 → 打开」绕过 Gatekeeper（未做公证）。
