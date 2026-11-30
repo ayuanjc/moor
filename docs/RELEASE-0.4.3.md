@@ -76,5 +76,8 @@ set "no_proxy=127.0.0.1,localhost,::1"
 ## 校验
 
 ```
-（发版后填）
+Moor-0.4.3-win64.zip        46141642 B
+2a599cf2e94e2d58af4ed2102acb5136ce83ca8898a9084af7479a7e9f76a704
 ```
+
+macOS（arm64）包由 GitHub Actions 在 `macos-15` 上构建，产物出来后补在这里与 Release 正文。
