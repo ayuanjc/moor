@@ -152,9 +152,11 @@ class UpgradeScriptsTest(Dirs):
         done = self.run_upgrade([prof("claude", "Claude 主号")], {"claude": 17891})
         self.assertEqual(done, [path.name])
         text = path.read_text(encoding="utf-8")
-        self.assertIn('set "https_proxy=http://127.0.0.1:17891"', text)
-        self.assertIn('set "all_proxy=http://127.0.0.1:17891"', text)
-        self.assertIn('set "no_proxy=127.0.0.1,localhost,::1"', text)
+        # 宿主决定重写出来的语法：Windows 是 set "x=…"，POSIX 是 export x="…"。
+        # 断言要盯「变量名 + 值」，不能盯某一种脚本的写法，否则本机绿、CI 红。
+        self.assertRegex(text, r'https_proxy="?http://127\.0\.0\.1:17891')
+        self.assertRegex(text, r'all_proxy="?http://127\.0\.0\.1:17891')
+        self.assertRegex(text, r'no_proxy="?127\.0\.0\.1,localhost,::1')
 
     def test_handwritten_script_is_never_touched(self):
         body = "@echo off\nset HTTPS_PROXY=http://127.0.0.1:17891\nchrome\n"
