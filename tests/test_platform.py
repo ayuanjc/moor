@@ -286,6 +286,10 @@ class DisguisePosixTest(unittest.TestCase):
             self.assertIn('export TZ="Asia/Tokyo"', body)
             self.assertIn("17991", body)
             self.assertIn('exec claude "$@"', body)
+            # POSIX 上环境变量区分大小写：大写小写都得给
+            self.assertIn('export https_proxy="http://127.0.0.1:17991"', body)
+            self.assertIn('export all_proxy="http://127.0.0.1:17991"', body)
+            self.assertIn('export no_proxy=', body)
             if os.name != "nt":  # Windows 的文件模式不表达可执行位
                 self.assertTrue(p.stat().st_mode & 0o111)
 

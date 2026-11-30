@@ -143,6 +143,19 @@ class UpgradeScriptsTest(Dirs):
         self.assertNotIn("VPN Tray", text)
         self.assertIn("Asia/Tokyo", text, "时区按账号出口所在国重写")
 
+    def test_script_with_only_uppercase_proxy_gains_lowercase(self):
+        """0.4.2 生成的脚本只有大写代理变量：升级时要补上小写那一套。"""
+        path = self.write("claude-Claude-主号",
+                          "rem ===== 由 Moor 生成：只对本次会话生效 =====\n"
+                          'set "HTTPS_PROXY=http://127.0.0.1:17891"\n'
+                          'set "NO_PROXY=127.0.0.1,localhost,::1"\nclaude\n')
+        done = self.run_upgrade([prof("claude", "Claude 主号")], {"claude": 17891})
+        self.assertEqual(done, [path.name])
+        text = path.read_text(encoding="utf-8")
+        self.assertIn('set "https_proxy=http://127.0.0.1:17891"', text)
+        self.assertIn('set "all_proxy=http://127.0.0.1:17891"', text)
+        self.assertIn('set "no_proxy=127.0.0.1,localhost,::1"', text)
+
     def test_handwritten_script_is_never_touched(self):
         body = "@echo off\nset HTTPS_PROXY=http://127.0.0.1:17891\nchrome\n"
         path = self.write("browser-mine", body)

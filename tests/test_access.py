@@ -96,6 +96,19 @@ class ScriptTest(unittest.TestCase):
         self.assertIn("17891", text)
         self.assertIn("Asia/Tokyo", text)
 
+    def test_tool_script_sets_both_proxy_cases(self):
+        """大小写各一遍：只给大写时，只认小写的 MCP 子进程会漏直连。"""
+        ok, path = launch.tool_script("codex", "US", 17893, "gpt-work")
+        self.assertTrue(ok)
+        text = Path(path).read_text(encoding="utf-8")
+        for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+            self.assertIn("http://127.0.0.1:17893", text)
+            self.assertIn(name, text, "缺 %s" % name)
+        low = [ln for ln in text.lower().splitlines() if "https_proxy" in ln]
+        self.assertEqual(len(low), 2, "大写一行、小写一行")
+        for ln in low:
+            self.assertIn("127.0.0.1:17893", ln)
+
     def test_tool_script_rejects_unknown_tool(self):
         ok, msg = launch.tool_script("vim", "JP", 17891)
         self.assertFalse(ok)
@@ -218,6 +231,35 @@ class AccessTest(Harness):
         self.assertIn("锁定", note)
 
 
+class TimezoneNoteTest(Harness):
+    """浏览器窗口的时区取自系统 —— 出口和系统不在一个地区时必须说一句。"""
+
+    def test_browser_note_warns_about_timezone(self):
+        self.app._consist = lambda svc, loc: {"items": [{"key": "tz", "level": "warn",
+                                                        "title": "系统时区与出口国差 13 小时",
+                                                        "action": "align_tz"}], "score": 0}
+        with mock.patch.object(launch, "find_browser", return_value=("Chrome", "C:/x/chrome.exe")), \
+             mock.patch.object(launch, "open_now", return_value=True):
+            ok, note = self.app.access("claude", "browser")
+        self.assertTrue(ok)
+        self.assertIn("系统时区与出口国差 13 小时", note)
+        self.assertIn("对齐系统时区", note)
+
+    def test_aligned_timezone_says_nothing(self):
+        self.app._consist = lambda svc, loc: {"items": [{"key": "tz", "level": "info",
+                                                        "title": "时区与出口一致"}], "score": 100}
+        with mock.patch.object(launch, "find_browser", return_value=("Chrome", "C:/x/chrome.exe")), \
+             mock.patch.object(launch, "open_now", return_value=True):
+            ok, note = self.app.access("claude", "browser")
+        self.assertNotIn("对齐", note)
+
+    def test_no_region_falls_back_to_utc_note(self):
+        self.app._loc_of = lambda prof: ""
+        ok, note = self.app.access("claude", "claude")
+        self.assertTrue(ok, note)
+        self.assertIn("UTC", note)
+
+
 class StateTest(Harness):
     def test_profile_carries_in_use_and_top_level_access(self):
         self.app.api.connections = lambda: {"connections": [{"metadata": {"inboundPort": 1}}]}
@@ -256,6 +298,13 @@ class WiringTest(unittest.TestCase):
         src = JS.read_text(encoding="utf-8")
         self.assertNotIn(">锁定当前出口<", src)
         self.assertNotIn(">开始测绘<", src)
+
+    def test_timezone_row_is_not_pro_only(self):
+        src = JS.read_text(encoding="utf-8")
+        self.assertIn("function tzRow(p)", src)
+        self.assertIn("tzRow(p),", src)
+        dict_src = (JS.parent / "i18n.js").read_text(encoding="utf-8")
+        self.assertIn('"系统时区"', dict_src)
 
     def test_note_lives_in_the_tooltip(self):
         src = JS.read_text(encoding="utf-8")

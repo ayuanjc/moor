@@ -40,7 +40,7 @@ const PROBE = {
 
 /* 后端没起来时用它，界面右下角会标「样例数据」。 */
 const MOCK = {
-  sticky: true, view: 'simple', version: '0.4.2',
+  sticky: true, view: 'simple', version: '0.4.3',
   kernel: { running: false, port: 17891, ui_port: 7900 },
   sub: { url: '', ua: 'clash.meta', nodes: 0, fallbacks: [], used: '', fallback_used: false },
   exit: { ip: '203.0.113.7', loc: 'SG', v6: false },
@@ -81,7 +81,7 @@ const MOCK = {
   ],
   settings: { probe_interval: 600, purity_floor: 60, drift_alert: true, port_base: 17891, theme: 'auto', lang: 'auto' },
   autostart: { supported: true, intent: false, enabled: false, command: '', expected: '', drift: false },
-  update: { current: '0.4.2', latest: '0.3.3', available: false, page: '', asset: '',
+  update: { current: '0.4.3', latest: '0.3.3', available: false, page: '', asset: '',
     asset_size: 0, checked_at: 0, checking: false, can_apply: true, auto: true, error: '', note: '' },
 };
 
@@ -805,6 +805,23 @@ function driftGroup(p) {
   return group('漂移记录', out.join(''));
 }
 
+/* 浏览器窗口的时区取自系统，改不了（Windows 上 TZ 环境变量对 Chrome 无效，实测过）。
+   出口在美国、系统在 Asia/Shanghai 时，站点一行 JS 就读到「人在这儿、IP 在那儿」——
+   所以这一行不藏在专业档里，简单档也显示，并且能直接点「对齐」。 */
+function tzRow(p) {
+  const items = ((p && p.consist) || {}).items || [];
+  const it = items.find((x) => x.key === 'tz');
+  if (!it) return '';
+  const bad = it.level === 'warn' || it.level === 'block';
+  return row('系统时区', bad
+    ? '<span class="rowEnd"><span><i class="dot warn"></i>' + esc(it.title) + '</span>' +
+      (it.action ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="fix" data-id="' + esc(p.id) + '" data-a="' + esc(it.action) + '">对齐</button>' : '') + '</span>'
+    : '<span><i class="dot ok"></i>与出口国一致</span>',
+    bad
+      ? '浏览器窗口的时区取自系统，站点用一行 JS 就读到 —— 对齐后整机切到出口国，用完能还原'
+      : '浏览器与脚本看到的时间都对得上');
+}
+
 /* ── 视图：账号详情 ───────────────────────────────── */
 function viewDetail(id) {
   const p = ((S && S.profiles) || []).find((x) => x.id === id);
@@ -836,6 +853,7 @@ function viewDetail(id) {
         '<span class="dim">独立配置目录，不碰你日常那个浏览器</span></span>'
       : '<span class="dim">先锁定 IP</span>',
       'Chrome / Edge 会带着这个端口和一个独立用户目录打开'),
+    tzRow(p),
     row('Claude Code', p.locked_ip
       ? '<button class="btn ghost" style="height:26px;font-size:12px" data-act="use" data-kind="claude" data-id="' + esc(p.id) + '">生成启动脚本</button>'
       : '<span class="dim">先锁定 IP</span>',

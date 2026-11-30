@@ -172,6 +172,12 @@
   "脚本里写好了 HTTPS_PROXY 与时区，先跑它再启动 claude":
     "The script sets HTTPS_PROXY and the timezone; run it first, then start claude",
   "同上，脚本按这个账号的出口时区写好": "Same, with the timezone of this account's exit",
+  "系统时区": "System timezone",
+  "与出口国一致": "matches the exit country",
+  "对齐": "Align",
+  "浏览器窗口的时区取自系统，站点用一行 JS 就读到 —— 对齐后整机切到出口国，用完能还原":
+    "The browser takes its timezone from the OS and one line of JS reads it — aligning switches the whole machine, and you can revert it",
+  "浏览器与脚本看到的时间都对得上": "Browser and scripts see the same clock",
   "先锁定 IP": "Lock an IP first",
   "正在打开专用窗口…": "Opening the dedicated window…",
   "脚本已生成…": "Launcher generated…",
@@ -341,6 +347,10 @@
     [new RegExp("^(.+) · (\\d+) 节点$"), "$1 · $2 nodes"],
     [new RegExp("^(.+) 等$"), "$1 et al."],
     [new RegExp("^系统时区与出口国差 (\\d+) 小时$"), "system timezone is $1 h off the exit country"],
+    [new RegExp("^(.+)；浏览器时区跟系统走 —— 点「对齐系统时区」$"),
+      "$1; the browser follows the OS timezone — click “Align system timezone”"],
+    [new RegExp("^这个 IP 还没测到地区，脚本里的时区按 UTC 写 —— 先跑一遍画像$"),
+      "No region measured for this IP yet — the script falls back to UTC; run a profile pass first"],
     [new RegExp("^(.+) · (可用|挑战|地区受限|被限速|TLS 被拦|连不上)$"), "$1 · $2"],
 
     [new RegExp("^已完成 (\\d+) / (\\d+)$"), "done $1 / $2"],

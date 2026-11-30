@@ -477,10 +477,17 @@ set "LC_ALL=en_US.UTF-8"
 set "LANGUAGE=en_US"
 rem AI 命令行工具不会自动读 Windows 的「系统代理」设置，只认这几个环境变量。
 rem 不设的话 codex / claude 会走直连，表现就是「开了代理还是连不上」。
+rem 大小写各来一遍：Node / Go / Python 的 requests、curl、以及部分 MCP 子进程
+rem 各挑一套读；Windows 的环境变量本来不分大小写，这里写小写是为了让子进程
+rem 无论按哪种拼写取值都拿得到（macOS / Linux 上则是必须的，那边区分大小写）。
 set "HTTPS_PROXY=http://127.0.0.1:{port}"
 set "HTTP_PROXY=http://127.0.0.1:{port}"
 set "ALL_PROXY=http://127.0.0.1:{port}"
 set "NO_PROXY=127.0.0.1,localhost,::1"
+set "https_proxy=http://127.0.0.1:{port}"
+set "http_proxy=http://127.0.0.1:{port}"
+set "all_proxy=http://127.0.0.1:{port}"
+set "no_proxy=127.0.0.1,localhost,::1"
 {extra}
 if "%~1"=="" goto run
 {exe} %*
@@ -496,10 +503,16 @@ export TZ="{iana}"
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 export LANGUAGE="en_US"
+# 大小写各来一遍：Node / Go / python-requests / curl / 部分 MCP 子进程各读一套，
+# 只给大写的话，那些只认小写的子进程会漏直连（macOS / Linux 上区分大小写）。
 export HTTPS_PROXY="http://127.0.0.1:{port}"
 export HTTP_PROXY="http://127.0.0.1:{port}"
 export ALL_PROXY="http://127.0.0.1:{port}"
 export NO_PROXY="127.0.0.1,localhost,::1"
+export https_proxy="http://127.0.0.1:{port}"
+export http_proxy="http://127.0.0.1:{port}"
+export all_proxy="http://127.0.0.1:{port}"
+export no_proxy="127.0.0.1,localhost,::1"
 {extra}
 exec {exe} "$@"
 """

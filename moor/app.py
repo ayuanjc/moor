@@ -19,7 +19,7 @@ from .settings import Settings
 
 log = logging.getLogger("app")
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 # mihomo /proxies 里 group 与节点混在一起，只能按 type 区分
 GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay",
@@ -668,6 +668,25 @@ class App:
         ip = str(prof.get("locked_ip") or "")
         return ai_exitmap.loc_of(self.sticky.exitmap(), ip) if ip else self.sticky.loc()
 
+    def _tz_note(self, svc: str, loc: str) -> str:
+        """接入前的一句提醒：浏览器窗口的时区取自系统，改不了。
+
+        Windows 上 TZ 环境变量对 Chrome 无效（本机实测：TZ=Asia/Tokyo 启动，
+        JS 里读到的仍是 Asia/Shanghai），所以「出口在美国、系统时区在中国」这种组合，
+        站点一行 JS 就能看出来。这里只提醒、不阻断 —— 用户可能就想这么用。
+        """
+        if not loc:
+            return "这个 IP 还没测到地区，脚本里的时区按 UTC 写 —— 先跑一遍画像"
+        try:
+            res = self._consist(svc, loc)
+        except Exception as e:  # noqa: BLE001
+            log.warning("时区检查失败（%s/%s）：%s", svc, loc, e)
+            return ""
+        for it in res.get("items") or []:
+            if it.get("key") == "tz" and it.get("level") in ("warn", "block"):
+                return str(it.get("title") or "系统时区与出口不一致") + "；浏览器时区跟系统走 —— 点「对齐系统时区」"
+        return ""
+
     # ── 设置 ───────────────────────────────────────────
     def set_view(self, view: str) -> tuple:
         if view not in ("simple", "pro"):
@@ -862,6 +881,9 @@ class App:
         # 目录与文件名一律用 id：显示名能改、能重名、能是纯符号
         key = str(prof.get("id") or "account")
         kind = str(kind or "browser").strip().lower()
+        loc = self._loc_of(prof)
+        tz = self._tz_note(str(prof.get("service") or "anthropic"), loc)
+        tail = f"（{tz}）" if tz else ""
         if kind == "browser":
             bkind, exe = launch.find_browser()
             if not exe:
@@ -871,14 +893,13 @@ class App:
             script = launch.browser_script(bkind, exe, port, profile_dir)
             launched = launch.open_now(exe, launch.browser_args(port, profile_dir))
             if launched:
-                return True, f"已用 {bkind} 打开这个账号的专用窗口（端口 {port}，配置目录独立）"
-            return True, f"快捷方式已生成：{script}（双击也能开）"
+                return True, f"已用 {bkind} 打开这个账号的专用窗口（端口 {port}，配置目录独立）{tail}"
+            return True, f"快捷方式已生成：{script}（双击也能开）{tail}"
         if kind in ("claude", "codex"):
-            cc = ai_exitmap.loc_of(self.sticky.exitmap(), str(prof.get("locked_ip") or ""))
-            ok, res = launch.tool_script(kind, cc, port, key)
+            ok, res = launch.tool_script(kind, loc, port, key)
             if not ok:
                 return False, res
-            return True, f"{kind} 启动脚本：{res}"
+            return True, f"{kind} 启动脚本：{res}{tail}"
         return False, "kind 只能是 browser / claude / codex"
 
     def state_view(self) -> dict:
