@@ -364,7 +364,13 @@ v0.2 的真机实测（55 个节点，一条商业机场订阅，2026-11）：
 Issue 与 PR 都欢迎。开始之前请先看 [docs/product.md](docs/product.md)（范围边界）与
 [docs/design.md](docs/design.md)（视觉规范）。界面改动请附截图。
 
-## 12. 许可证
+## 12. 友链
+
+- **[LINUX DO](https://linux.do/)**：开放的开发者社区，本项目在此发布与交流。
+
+---
+
+## 13. 许可证
 
 MIT，见 [LICENSE](LICENSE)。
 
