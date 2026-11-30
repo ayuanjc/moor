@@ -143,8 +143,8 @@ AI 服务商的风控模型不区分"用户换了个节点"和"账号被多人�
 
 ## 4. 安装与运行
 
-**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.4.2) 里取 `Moor-0.4.2-win64.zip`（Windows x64）
-或 `Moor-0.4.2-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
+**下载**：[Releases](https://github.com/ayuanjc/moor/releases/tag/v0.4.3) 里取 `Moor-0.4.3-win64.zip`（Windows x64）
+或 `Moor-0.4.3-macos-arm64.zip`（macOS / Apple Silicon），解开双击就能用 ——
 内核与地理数据都已随包，不需要装 Python。
 
 > 这一版把**漂移历史**摊开：详情页一条 30 天曲线（一根柱一天）加逐条 `旧 IP → 新 IP`，
@@ -315,7 +315,7 @@ python tools/preview.py          # http://127.0.0.1:5173/
 | v0.4.1 | 接入链路返修：漂移按「变化」记（不再一次记 144 条）、配置目录/脚本名改用账号 id、`in_use_ago` 区分「闲着」与「没接上」、专用窗口禁 WebRTC 非代理 UDP、v6 出口标「不建议」、脚本生成后念真实路径并能打开所在文件夹 | ✅ 已发布（0.4.1） |
 | v0.4.1 | 升级路径：`launch.migrate_profile_dirs`（按显示名建的浏览器目录改名成按 id，同名/他人 id/已有内容都不动）+ `launch.upgrade_scripts`（旧启动脚本就地重写，桌面快捷方式不断）+ `last_used_at` 落档，重启不忘 | ✅ 已发布（0.4.1） |
 | v0.4.2 | 升级回退：同名账号（旧目录共用、迁移时判定分不清归谁）继续用旧配置目录，`launch.profile_dir_for(key, name)` 在 `<id>` 目录为空时回退到旧目录；脚本重写与「打开专用窗口」同步改口 | ✅ 已发布（0.4.2） |
-| v0.4.3 | 启动脚本双写代理变量：`disguise.TEMPLATE` / `TEMPLATE_SH` 同时注入 `HTTPS_PROXY`/`https_proxy`、`ALL_PROXY`/`all_proxy`、`NO_PROXY`/`no_proxy`，老脚本升级时自动补写 | ✅ 已完成（工作树，未发版） |
+| v0.4.3 | 启动脚本双写代理变量：`disguise.TEMPLATE` / `TEMPLATE_SH` 同时注入 `HTTPS_PROXY`/`https_proxy`、`ALL_PROXY`/`all_proxy`、`NO_PROXY`/`no_proxy`，老脚本升级时自动补写 | ✅ 已发布（0.4.3） |
 | v0.5 | 多平台打包补全（Intel Mac / Linux）与自动更新打磨 | 计划中 |
 
 v0.2 的真机实测（55 个节点，一条商业机场订阅，2026-11）：
